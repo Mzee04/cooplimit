@@ -1,6 +1,6 @@
 {
   "network": "preprod",
-  "note": "Public transactions already on preprod, plus the three attack results recorded on 10 Dec 2026. Pause-demo steps and raw evaluator text are filled by the scripts. No hash in this file was invented.",
+  "note": "Attack rows were written by npm run demo:attacks. Transactions were evaluated, not submitted.",
   "activity": [
     {
       "label": "Deposit",
@@ -11,29 +11,131 @@
       "label": "Payment to supplier 1",
       "ada": "-50",
       "txHash": "b6a586da17377d546aa5c9081d2f2fbad2018c67a94eee08d28bd4d6ca16a2b1"
+    },
+    {
+      "label": "Payment to supplier 1",
+      "ada": "-10",
+      "txHash": "696a2867694885a6a873079adafbfe77a311288acb9fbc7b65550ce21ee18ed2"
     }
   ],
   "attacks": [
     {
       "id": "attack_over_cap",
       "label": "application guard",
-      "mode": "default",
-      "detail": "Refused by the app guard before a transaction was built (500000001 lovelace asked, 500000000 left). On-chain check: Aiken test attack_over_cap."
+      "detail": "Over the period cap: 490000001 lovelace would be spent and 490000000 lovelace remains.",
+      "raw": "Over the period cap: 490000001 lovelace would be spent and 490000000 lovelace remains.",
+      "mode": "default"
     },
     {
       "id": "attack_unlisted_address",
       "label": "validator refusal",
-      "mode": "default",
-      "detail": "Refused on chain: allow_list script 813f7304…391c failed to evaluate (Reward[1])."
+      "detail": "withdrawal: script evaluation failed: Reward[1] failed: Error evaluated\nscript: 813f73040e6a447075650379a1600c02e72d642665993e48e351391c\nspent budget: { mem: 265037, steps: 103226693 }",
+      "raw": "withdrawal: script evaluation failed: Reward[1] failed: Error evaluated\nscript: 813f73040e6a447075650379a1600c02e72d642665993e48e351391c\nspent budget: { mem: 265037, steps: 103226693 }",
+      "mode": "default"
     },
     {
       "id": "attack_single_signature",
       "label": "validator refusal",
-      "mode": "default",
-      "detail": "Refused on chain: wallet script 7b95c2a1…dbd4a failed to evaluate (Spend[0])."
+      "detail": "spend: script evaluation failed: Spend[0] failed: Error evaluated\nscript: 7b95c2a1ddecbb758f0d68de6eae8047b2364093ef8b8f8cb60dbd4a\nspent budget: { mem: 209292, steps: 64379830 }",
+      "raw": "spend: script evaluation failed: Spend[0] failed: Error evaluated\nscript: 7b95c2a1ddecbb758f0d68de6eae8047b2364093ef8b8f8cb60dbd4a\nspent budget: { mem: 209292, steps: 64379830 }",
+      "mode": "default"
+    },
+    {
+      "id": "attack_inflated_fee",
+      "label": "validator refusal",
+      "detail": "withdrawal: script evaluation failed: Reward[2] failed: Error evaluated\nscript: 8222511d7fe97ae7eb2adf4332dc7fdd0c2541907e6be30cb0813031\nspent budget: { mem: 210917, steps: 70079869 }",
+      "raw": "withdrawal: script evaluation failed: Reward[2] failed: Error evaluated\nscript: 8222511d7fe97ae7eb2adf4332dc7fdd0c2541907e6be30cb0813031\nspent budget: { mem: 210917, steps: 70079869 }",
+      "mode": "default"
+    },
+    {
+      "id": "attack_pay_while_paused",
+      "label": "other",
+      "detail": "The brake is off. Pause, wait out the delay, apply, then run this attack so the pause gate is the script that refuses.",
+      "raw": "The brake is off. Pause, wait out the delay, apply, then run this attack so the pause gate is the script that refuses.",
+      "mode": "default"
+    },
+    {
+      "id": "attack_apply_officers_before_delay",
+      "label": "other",
+      "detail": "There is no pending officer change to apply early. Propose one first.",
+      "raw": "There is no pending officer change to apply early. Propose one first.",
+      "mode": "default"
+    },
+    {
+      "id": "attack_junk_token_deposit",
+      "label": "validator refusal",
+      "detail": "withdrawal: script evaluation failed: Reward[0] failed: Error evaluated\nscript: 848f8cd4b260ffb4cfee0b98b90f72c75b0e0702ec1703fb7d1558a6\nspent budget: { mem: 396471, steps: 126089158 }",
+      "raw": "withdrawal: script evaluation failed: Reward[0] failed: Error evaluated\nscript: 848f8cd4b260ffb4cfee0b98b90f72c75b0e0702ec1703fb7d1558a6\nspent budget: { mem: 396471, steps: 126089158 }",
+      "mode": "default"
+    },
+    {
+      "id": "attack_replay_past_period",
+      "label": "validator refusal",
+      "detail": "withdrawal: script evaluation failed: Reward[3] failed: Error evaluated\nscript: d398e08f3915348dbed502fa25ad4abbd812855590cd3d337bfbaede\nspent budget: { mem: 363043, steps: 120555871 }",
+      "raw": "withdrawal: script evaluation failed: Reward[3] failed: Error evaluated\nscript: d398e08f3915348dbed502fa25ad4abbd812855590cd3d337bfbaede\nspent budget: { mem: 363043, steps: 120555871 }",
+      "mode": "default"
+    },
+    {
+      "id": "attack_double_spend_period",
+      "label": "validator refusal",
+      "detail": "withdrawal: script evaluation failed: Reward[3] failed: Error evaluated\nscript: d398e08f3915348dbed502fa25ad4abbd812855590cd3d337bfbaede\nspent budget: { mem: 373162, steps: 124057871 }",
+      "raw": "withdrawal: script evaluation failed: Reward[3] failed: Error evaluated\nscript: d398e08f3915348dbed502fa25ad4abbd812855590cd3d337bfbaede\nspent budget: { mem: 373162, steps: 124057871 }",
+      "mode": "default"
+    },
+    {
+      "id": "attack_duplicate_allow_list",
+      "label": "other",
+      "detail": "the transaction takes 16417 bytes, more than the 16384 allowed",
+      "raw": "the transaction takes 16417 bytes, more than the 16384 allowed",
+      "mode": "default"
+    },
+    {
+      "id": "attack_nftless_wallet_output",
+      "label": "other",
+      "detail": "the transaction takes 16389 bytes, more than the 16384 allowed",
+      "raw": "the transaction takes 16389 bytes, more than the 16384 allowed",
+      "mode": "default"
+    },
+    {
+      "id": "attack_period_boundary_cross",
+      "label": "validator refusal",
+      "detail": "withdrawal: script evaluation failed: Reward[3] failed: Error evaluated\nscript: d398e08f3915348dbed502fa25ad4abbd812855590cd3d337bfbaede\nspent budget: { mem: 359911, steps: 119564172 }",
+      "raw": "withdrawal: script evaluation failed: Reward[3] failed: Error evaluated\nscript: d398e08f3915348dbed502fa25ad4abbd812855590cd3d337bfbaede\nspent budget: { mem: 359911, steps: 119564172 }",
+      "mode": "default"
     }
   ],
   "demo": {
-    "steps": []
+    "steps": [
+      {
+        "name": "propose pause",
+        "txHash": "7502d9d56650b7d44c90c6f3b9a948014c6311a30f5a040ef52c2e17aed28e4c",
+        "label": "submitted"
+      },
+      {
+        "name": "apply pause",
+        "txHash": "880137ae5cb0dc1f7bf5da62bb2fc1e8610ec5239d49a282a77b33e9cf50c5d2",
+        "label": "submitted"
+      },
+      {
+        "name": "payment while paused",
+        "label": "validator refusal",
+        "raw": "withdrawal: script evaluation failed: Reward[0] failed: Error evaluated\nscript: 58adcd23d9caf2f2ef50d1e7a759b33150e4d7f923b79f6fbdcaedc8\nspent budget: { mem: 306776, steps: 107150077 }"
+      },
+      {
+        "name": "propose resume",
+        "txHash": "27267ecb747da5ea78680f1a8ac9710234ac549a4887c1ae5049abd0b0107f85",
+        "label": "submitted"
+      },
+      {
+        "name": "apply resume",
+        "txHash": "93ac180b339cc98cdcb9ded24361628bbfe0fd67a00a9a6b1fddbdca1307fac8",
+        "label": "submitted"
+      },
+      {
+        "name": "pay 10 tADA to supplier 1",
+        "txHash": "696a2867694885a6a873079adafbfe77a311288acb9fbc7b65550ce21ee18ed2",
+        "label": "submitted"
+      }
+    ]
   }
 }
