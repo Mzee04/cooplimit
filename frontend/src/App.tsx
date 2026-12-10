@@ -19,9 +19,29 @@ type Tab = "ledger" | "pay" | "break" | "brake" | "officers";
 
 const ada = (lovelace: bigint) => `${(Number(lovelace) / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 2 })} ADA`;
 
+const SCAN = "https://preprod.cardanoscan.io";
+
 function explorerAddress(address: string): string {
-  return `https://preprod.cexplorer.io/address/${address}`;
+  return `${SCAN}/address/${address}`;
 }
+
+function explorerTx(hash: string): string {
+  return `${SCAN}/transaction/${hash}`;
+}
+
+function explorerPolicy(policyId: string): string {
+  return `${SCAN}/tokenPolicy/${policyId}`;
+}
+
+/** Public preprod transactions. Attacks are evaluated and not submitted, so they have no hash. */
+const DEMO_DEPOSIT = "d204743bed8944243b4569478db80d16375c201a9549fab31db5fc27ec350a37";
+const DEMO_PAYMENT = "b6a586da17377d546aa5c9081d2f2fbad2018c67a94eee08d28bd4d6ca16a2b1";
+
+const RECORDED_ATTACKS: { id: AttackId; title: string }[] = [
+  { id: "attack_over_cap", title: "Over the period cap" },
+  { id: "attack_unlisted_address", title: "Unlisted address" },
+  { id: "attack_single_signature", title: "Single signature" },
+];
 
 function wordsOf(value: string): string[] {
   return value.trim().split(/\s+/).filter(Boolean);
@@ -38,13 +58,20 @@ export function App() {
   const [status, setStatus] = useState("Loading the deployment record…");
 
   useEffect(() => {
+    let cancelled = false;
     fetch("/preprod.json")
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error("no deployment file"))))
       .then((json: CoopDeployment) => {
+        if (cancelled) return;
         setDeployment(json);
-        setStatus(isDeployed(json) ? "Load the treasury to read preprod." : "This build has not been deployed to preprod yet.");
+        if (!isDeployed(json)) setStatus("This build has not been deployed to preprod yet.");
       })
-      .catch(() => setStatus("This build has not been deployed to preprod yet."));
+      .catch(() => {
+        if (!cancelled) setStatus("This build has not been deployed to preprod yet.");
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
   const [busy, setBusy] = useState(false);
   const [attacks, setAttacks] = useState<AttackResult[]>([]);
@@ -58,9 +85,12 @@ export function App() {
     return new KoiosProvider("preprod");
   }, [blockfrost, koios]);
 
-  async function withCoop<T>(run: (coop: CoopLimit, wallets: MeshWallet[]) => Promise<T>): Promise<T> {
-    if (!provider) throw new Error("Add a Blockfrost project id or a Koios token first.");
+  function openCoop(payer?: MeshWallet): CoopLimit {
     if (!deployed) throw new Error("deployments/preprod.json still has empty policy ids. Deploy with `just deploy-preprod`.");
+    return new CoopLimit({ provider, network: "preprod", deployment, payer });
+  }
+
+  async function withCoop<T>(run: (coop: CoopLimit, wallets: MeshWallet[]) => Promise<T>): Promise<T> {
     const lists = mnemonics.split("\n").map(wordsOf).filter((words) => words.length > 0);
     const wallets: MeshWallet[] = [];
     for (const words of lists) {
@@ -73,29 +103,45 @@ export function App() {
       await wallet.init();
       wallets.push(wallet);
     }
-    const coop = new CoopLimit({
-      provider,
-      network: "preprod",
-      deployment,
-      payer: wallets[0],
-    });
-    return run(coop, wallets);
+    return run(openCoop(wallets[0]), wallets);
   }
 
   async function load() {
     setBusy(true);
-    setStatus("Reading the treasury…");
+    setStatus("Reading the treasury from public Koios…");
     try {
-      const next = await withCoop((coop) => coop.view());
+      const next = await openCoop().view();
       setView(next);
       setPayTo((current) => current || next.suppliers[0] || "");
-      setStatus("Treasury loaded.");
+      setStatus("Treasury loaded from preprod. No wallet is required to read it.");
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (!deployed) return;
+    let cancelled = false;
+    setStatus("Reading the treasury from public Koios…");
+    openCoop()
+      .view()
+      .then((next) => {
+        if (cancelled) return;
+        setView(next);
+        setPayTo((current) => current || next.suppliers[0] || "");
+        setStatus("Treasury loaded from preprod. No wallet is required to read it.");
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setStatus(err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Reload when the deployment record or the provider key changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deployed, deployment.walletPolicyId, blockfrost, koios]);
 
   async function submitPay() {
     setBusy(true);
@@ -185,20 +231,23 @@ export function App() {
       </header>
 
       <section className="keys">
-        <label>
-          Blockfrost project id (optional, deprecated)
-          <input value={blockfrost} onChange={(event) => setBlockfrost(event.target.value)} placeholder="leave empty" autoComplete="off" />
-        </label>
-        <label>
-          Koios token (optional; public preprod needs none)
-          <input value={koios} onChange={(event) => setKoios(event.target.value)} placeholder="leave empty" autoComplete="off" />
-        </label>
-        <label className="wide">
-          Devnet or preprod throwaway mnemonics, one per line. Not for mainnet. A CIP-30 wallet is preferred when one is installed.
-          <textarea value={mnemonics} onChange={(event) => setMnemonics(event.target.value)} rows={3} autoComplete="off" />
-        </label>
-        <button type="button" onClick={load} disabled={busy}>Load treasury</button>
-        <button
+        <p>This page reads preprod through public Koios. No API key and no wallet are required.</p>
+        <button type="button" onClick={load} disabled={busy || !deployed}>Reload treasury</button>
+        <details>
+          <summary>Officer tools (optional)</summary>
+          <label>
+            Blockfrost project id (optional, deprecated)
+            <input value={blockfrost} onChange={(event) => setBlockfrost(event.target.value)} placeholder="leave empty" autoComplete="off" />
+          </label>
+          <label>
+            Koios token (optional; public preprod needs none)
+            <input value={koios} onChange={(event) => setKoios(event.target.value)} placeholder="leave empty" autoComplete="off" />
+          </label>
+          <label className="wide">
+            Officer mnemonics, one per line, only if you are signing. Not for mainnet. A CIP-30 wallet can co-sign instead.
+            <textarea value={mnemonics} onChange={(event) => setMnemonics(event.target.value)} rows={3} autoComplete="off" />
+          </label>
+          <button
           type="button"
           onClick={async () => {
             const cardano = (window as unknown as { cardano?: Record<string, { enable?: () => Promise<{ signTx: (tx: string, partial?: boolean) => Promise<string>; getNetworkId: () => Promise<number> }> }> }).cardano;
@@ -217,7 +266,8 @@ export function App() {
           }}
         >
           Connect CIP-30 wallet
-        </button>
+          </button>
+        </details>
         <p className="status">{status}</p>
       </section>
 
@@ -251,9 +301,23 @@ export function App() {
           <p className="caption">
             {view
               ? `${ada(used)} used this period · ${ada(view.remainingLovelace)} still allowed of ${ada(view.maxSpendLovelace)} · ${Math.max(0, Math.ceil(((view.period.period > 0 ? view.period.period : periodEnd(view.asOf, deployment.periodIntervalMs)) - view.asOf) / 1000))} s until the period resets, measured from the chain tip`
-              : "The period bar fills once the treasury is loaded. No wallet is required to read it."}
+              : "The period bar fills from the chain tip. No wallet is required to read it."}
           </p>
           <Identity deployment={deployment} />
+          <h2>On preprod</h2>
+          <ul className="evidence">
+            {deployment.pointerAddress && <li><a href={explorerAddress(deployment.pointerAddress)}>Pointer address</a> · <a href={explorerPolicy(deployment.pointerPolicyId)}>{deployment.pointerPolicyId}</a></li>}
+            {deployment.settingsAddress && <li><a href={explorerAddress(deployment.settingsAddress)}>Officer settings address</a> · <a href={explorerPolicy(deployment.settingsPolicyId)}>{deployment.settingsPolicyId}</a></li>}
+            {deployment.pauseAddress && <li><a href={explorerAddress(deployment.pauseAddress)}>Pause settings address</a> · <a href={explorerPolicy(deployment.pausePolicyId)}>{deployment.pausePolicyId}</a></li>}
+            <li><a href={explorerTx(DEMO_DEPOSIT)}>Deposit of 200 tADA</a></li>
+            <li>
+              <a href={explorerTx(DEMO_PAYMENT)}>2-of-3 payment of 50 tADA to supplier 1</a>
+              <span> Treasury 210 to 160 tADA. 450 of 500 tADA left in the period. Fee 1.034021 tADA.</span>
+            </li>
+            {(deployment.txHashes ?? []).map((hash, index) => (
+              <li key={hash}><a href={explorerTx(hash)}>Deploy transaction {index + 1}</a></li>
+            ))}
+          </ul>
         </section>
       )}
 
@@ -295,7 +359,24 @@ export function App() {
 
       {tab === "break" && (
         <section className="panel">
-          <p className="caption">{attacks.length === 0 ? "No attacks run in this tab yet." : `${refused} / ${attacks.length} refused`}</p>
+          <h2>Recorded</h2>
+          <p>
+            These three attacks are evaluated, not submitted. Building one needs an officer key, so this page shows the recorded rows. There is no transaction link because nothing was submitted. The outcome cells are waiting for the next run.
+          </p>
+          <table className="recorded">
+            <thead>
+              <tr><th>Attack</th><th>Outcome</th></tr>
+            </thead>
+            <tbody>
+              {RECORDED_ATTACKS.map((attack) => (
+                <tr key={attack.id}>
+                  <td>{attack.title}</td>
+                  <td>Recorded — outcome not filled yet</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="caption">{attacks.length === 0 ? "An officer with a mnemonic can evaluate below. The page does not submit those transactions." : `${refused} / ${attacks.length} refused by the expected script`}</p>
           <div className="attacks">
             {ATTACKS.map((attack) => {
               const result = attacks.find((item) => item.id === attack.id);
@@ -368,7 +449,7 @@ function Identity({ deployment }: { deployment: CoopDeployment }) {
       {rows.map(([label, value]) => (
         <div key={label}>
           <dt>{label}</dt>
-          <dd>{value ? <a href={value.startsWith("addr") ? explorerAddress(value) : `https://preprod.cexplorer.io/policy/${value}`}>{value}</a> : "not deployed"}</dd>
+          <dd>{value ? <a href={value.startsWith("addr") ? explorerAddress(value) : explorerPolicy(value)}>{value}</a> : "not deployed"}</dd>
         </div>
       ))}
     </dl>

@@ -1,11 +1,12 @@
 import type { AttackId } from "./parameters.js";
 import { remainingSpend, type PeriodState } from "./state.js";
 
-/** How an attack attempt ended. Only EXPECTED_VALIDATOR_REJECTION counts as protection. */
+/** How an attack attempt ended. Only EXPECTED_VALIDATOR_REJECTION counts as on-chain protection. */
 export type AttackOutcome =
   | "EXPECTED_VALIDATOR_REJECTION"
   | "UNEXPECTED_VALIDATOR_REJECTION"
   | "UNEXPECTED_ACCEPTANCE"
+  | "APP_GUARD_REJECTION"
   | "LOCAL_VALIDATION_ERROR"
   | "INFRASTRUCTURE_ERROR"
   | "PREREQUISITE_MISSING";
@@ -142,6 +143,36 @@ export function expectedValidator(id: AttackId): string {
   return EXPECTED_VALIDATOR[id];
 }
 
+/**
+ * HTTP status codes only. A bare 503 inside a script hash (hex on both sides)
+ * is not a status. "status 503", "HTTP 503", and a standalone token are.
+ */
+export function mentionsHttpStatus(text: string): boolean {
+  const withoutHex = text.replace(/[0-9a-f]{16,}/gi, " ");
+  const status = "(?:404|429|502|503|504)";
+  if (new RegExp(`\\b(?:status|http)\\s*[:=]?\\s*${status}\\b`, "i").test(withoutHex)) return true;
+  if (new RegExp(`"status"\\s*:\\s*${status}\\b`).test(withoutHex)) return true;
+  return new RegExp(`(?:^|[^0-9a-f])${status}(?=$|[^0-9a-f])`, "i").test(withoutHex);
+}
+
+function isInfrastructure(text: string): boolean {
+  if (
+    /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|\bsocket\b|\bnetwork\b|timed out|query not found|did not return the latest block/i.test(
+      text,
+    )
+  ) {
+    return true;
+  }
+  return mentionsHttpStatus(text);
+}
+
+function isAppGuard(err: unknown, detail: string): boolean {
+  if (err instanceof CoopRefusal) return true;
+  return /Over the period cap:|crosses a period boundary|period that has already been closed|not on the supplier allow-list|current officer signatures|payouts are stopped|above the \d+ lovelace cap/i.test(
+    detail,
+  );
+}
+
 export function classifyAttackError(
   id: AttackId,
   err: unknown,
@@ -153,15 +184,11 @@ export function classifyAttackError(
   if (err instanceof PrerequisiteMissing || /brake is off|no pending|Propose one first|wait for the next period/i.test(detail)) {
     return result(id, "PREREQUISITE_MISSING", title, detail, "");
   }
-  if (
-    /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|fetch failed|network|socket|429|502|503|504|timed out|EAI_AGAIN|\b404\b|query not found|did not return the latest block/i.test(
-      text,
-    )
-  ) {
-    return result(id, "INFRASTRUCTURE_ERROR", title, detail, "");
-  }
+  // A script failure is a validator refusal even when the hash contains 503.
   const hash = /script:\s*([0-9a-f]{56})/i.exec(text)?.[1]?.toLowerCase();
-  const evaluation = /evaluation failed|script failure|Error evaluated|validator crashed/i.test(text);
+  const evaluation = /script evaluation failed|failed:\s*Error evaluated|evaluation failed|script failure|validator crashed/i.test(
+    text,
+  );
   if (evaluation || hash) {
     const expectedKey = EXPECTED_VALIDATOR[id];
     const expectedHash = hashes[expectedKey]?.toLowerCase();
@@ -176,6 +203,12 @@ export function classifyAttackError(
       detail,
       matched?.[0] ?? "unknown",
     );
+  }
+  if (isAppGuard(err, detail)) {
+    return result(id, "APP_GUARD_REJECTION", title, detail, "app guard");
+  }
+  if (isInfrastructure(text)) {
+    return result(id, "INFRASTRUCTURE_ERROR", title, detail, "");
   }
   return result(id, "LOCAL_VALIDATION_ERROR", title, detail, "");
 }
@@ -208,12 +241,17 @@ export function acceptedAttack(id: AttackId, detail: string): AttackResult {
  */
 export function attackReport(result: AttackResult): "Refused" | "Not refused" | "Error" {
   if (result.outcome === "UNEXPECTED_ACCEPTANCE") return "Not refused";
-  if (result.outcome === "EXPECTED_VALIDATOR_REJECTION" || result.outcome === "UNEXPECTED_VALIDATOR_REJECTION") {
+  if (
+    result.outcome === "EXPECTED_VALIDATOR_REJECTION" ||
+    result.outcome === "UNEXPECTED_VALIDATOR_REJECTION" ||
+    result.outcome === "APP_GUARD_REJECTION"
+  ) {
     return "Refused";
   }
   return "Error";
 }
 
 export function attackHeadline(result: AttackResult): string {
+  if (result.outcome === "APP_GUARD_REJECTION") return `Refused (app guard): ${result.reason}`;
   return `${attackReport(result)}: ${result.reason}`;
 }

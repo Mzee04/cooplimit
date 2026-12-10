@@ -199,12 +199,47 @@ export async function waitUntil(provider: ChainProvider, time: number, timeoutMs
   }
 }
 
-export async function topupOnDevnet(provider: ChainProvider, address: string, ada: string): Promise<boolean> {
-  if (provider instanceof YaciProvider) {
-    await provider.addressTopup(address, ada);
-    return true;
+function errorText(err: unknown): string {
+  if (typeof err === "string") return err;
+  if (err instanceof Error) return `${err.message} ${JSON.stringify(err)}`;
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return String(err);
   }
-  return false;
+}
+
+/** The Yaci faucet returns 500 "Topup failed" while it is still producing its first blocks. */
+export function isRetryableTopup(err: unknown): boolean {
+  return /Topup failed|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|fetch failed|socket|timed out|"status"\s*:\s*500|\bstatus\b\s*[:=]?\s*500/i.test(
+    errorText(err),
+  );
+}
+
+export async function retryTopup(
+  run: () => Promise<void>,
+  options?: { attempts?: number; pause?: (ms: number) => Promise<void> },
+): Promise<void> {
+  const attempts = options?.attempts ?? 5;
+  const pause = options?.pause ?? wait;
+  let last: unknown;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      await run();
+      return;
+    } catch (err) {
+      last = err;
+      if (!isRetryableTopup(err) || attempt === attempts) throw err;
+      await pause(2_000 * attempt);
+    }
+  }
+  throw last;
+}
+
+export async function topupOnDevnet(provider: ChainProvider, address: string, ada: string): Promise<boolean> {
+  if (!(provider instanceof YaciProvider)) return false;
+  await retryTopup(() => provider.addressTopup(address, ada));
+  return true;
 }
 
 export function explorerTx(network: string, txHash: string): string {

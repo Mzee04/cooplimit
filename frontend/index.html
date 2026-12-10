@@ -10,6 +10,23 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      globalThis.global = globalThis;
+      globalThis.process = globalThis.process || {
+        env: {},
+        browser: true,
+        version: "",
+        platform: "browser",
+        nextTick: function (fn) { queueMicrotask(fn); },
+        cwd: function () { return "/"; },
+      };
+    </script>
+    <script type="module">
+      import process from "process";
+      import { Buffer } from "buffer";
+      globalThis.process = process;
+      globalThis.Buffer = Buffer;
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -2,30 +2,66 @@
   "network": "preprod",
   "networkId": 0,
   "threshold": 2,
-  "officers": [],
-  "officerAddresses": [],
-  "suppliers": [],
+  "officers": [
+    "4b3d0fb7b444f0d3e6b13bf9f22f05519af07067c953238e1c931183",
+    "394b65ec9e474fe4d8626b03550e857022e60a6f70859c03ad2a06e9",
+    "387bd3b172822a24ca14daac053e289a9c4e6584e8eb97c661f62e68"
+  ],
+  "officerAddresses": [
+    "addr_test1qp9n6rahk3z0p5lxkyalnu30q4ge4ursvly4xguwrjf3rqutf9dy86x6y084ph84qa3gtfnahmrrjxdvy399p8552rtsxf33hq",
+    "addr_test1qqu5ke0vner5lexcvf4sx4gws4cz9es2dacgt8qr454qd6tm5gtgyhsr62lqgg53jxdfpdqk3vfcws98yetxfxp0qpes3ye6m2",
+    "addr_test1qqu8h5a3w2pz5fx2znd2cpf79zdfcnn9sn5wh97xv8mzu6pys3fhhsea99mvnzk5ntum96jp3w3egm2wyee8qz0vu20s2uyvh5"
+  ],
+  "suppliers": [
+    "addr_test1qqfv8j560kdnpxwa2aglru37kxd0pgpclnyfxelnz5vzjl3sqjsvhmjwkw3gkl5l0mdjs0qk3q0pfwjrhuwh4fen3tkslkjhv0",
+    "addr_test1qrwdnw5pjrs3a69vw8ng8d9nlly8lg9lphrmxzgs73s9tlgxw8hxyp29ajm45ap6pvp7kmaexh0326gy3ep95d2hqrjqnkh0c5"
+  ],
   "periodIntervalMs": 600000,
   "maxSpendLovelace": "500000000",
   "maxFeeLovelace": "5000000",
   "officerDelayMs": 300000,
   "pauseDelayMs": 60000,
-  "pointerSeed": { "txHash": "", "outputIndex": 0 },
-  "settingsSeed": { "txHash": "", "outputIndex": 0 },
-  "pauseSeed": { "txHash": "", "outputIndex": 0 },
-  "walletSeed": { "txHash": "", "outputIndex": 0 },
-  "pointerPolicyId": "",
-  "pointerAddress": "",
-  "officersAuthHash": "",
-  "settingsPolicyId": "",
-  "settingsAddress": "",
-  "pausePolicyId": "",
-  "pauseAddress": "",
-  "walletPolicyId": "",
-  "walletAddress": "",
-  "pauseGateHash": "",
-  "periodHash": "",
-  "allowListHash": "",
-  "feeCapHash": "",
-  "depositAllowHash": ""
+  "pointerSeed": {
+    "outputIndex": 0,
+    "txHash": "4a1a57fec7b2800a5bbc43a5dce0a3e6003be0c8e6db400bbbc2cba4da1e62cf"
+  },
+  "settingsSeed": {
+    "outputIndex": 1,
+    "txHash": "4a1a57fec7b2800a5bbc43a5dce0a3e6003be0c8e6db400bbbc2cba4da1e62cf"
+  },
+  "pauseSeed": {
+    "outputIndex": 2,
+    "txHash": "4a1a57fec7b2800a5bbc43a5dce0a3e6003be0c8e6db400bbbc2cba4da1e62cf"
+  },
+  "walletSeed": {
+    "outputIndex": 3,
+    "txHash": "4a1a57fec7b2800a5bbc43a5dce0a3e6003be0c8e6db400bbbc2cba4da1e62cf"
+  },
+  "pointerPolicyId": "cd5d53e51655c271a0b22f6910e3789b1e8314136281a4f77b8a0c8f",
+  "pointerAddress": "addr_test1wp0kyq8jvsc3n6ay3d0gzg098njpl3an3hkukkqrgzegdys0k9d69",
+  "officersAuthHash": "f35b61a4c93700fcde3aa429d694041d4e430b902e86777b739e2123",
+  "settingsPolicyId": "9af7b776a71929aa10d6d0753cd214c3e592a0bab7dc59665ea9711c",
+  "settingsAddress": "addr_test1wzd00dmk5uvjn2ss6mg820xjznp7ty4qh2macktxt65hz8q60gl6g",
+  "pausePolicyId": "5f08b78e720108adc156022c070e2cd0b1809530a41b5e725151ce68",
+  "pauseAddress": "addr_test1wp0s3duwwgqs3twp2cpzcpcw9ngtrqy4xzjpkhnj29guu6qtgz23p",
+  "walletPolicyId": "7b95c2a1ddecbb758f0d68de6eae8047b2364093ef8b8f8cb60dbd4a",
+  "walletAddress": "addr_test1wpaets4pmhktkav0p45dum4wsprmydjqj0hchruvkcxm6js4hm958",
+  "pauseGateHash": "58adcd23d9caf2f2ef50d1e7a759b33150e4d7f923b79f6fbdcaedc8",
+  "periodHash": "d398e08f3915348dbed502fa25ad4abbd812855590cd3d337bfbaede",
+  "allowListHash": "813f73040e6a447075650379a1600c02e72d642665993e48e351391c",
+  "feeCapHash": "8222511d7fe97ae7eb2adf4332dc7fdd0c2541907e6be30cb0813031",
+  "depositAllowHash": "848f8cd4b260ffb4cfee0b98b90f72c75b0e0702ec1703fb7d1558a6",
+  "stage": "done",
+  "txHashes": [
+    "efbf71dde4c2c5b92c2033f6898e39f4f22cd19dfec78c0c7e80f8de515e2474",
+    "c38e5bc614a1dc575bada66ed87cd48f7fbb28dc6938d9a187c690889702d953",
+    "50fae8a26a044051ac62173d631799558813274e269e8b4e15e90134f95f558a",
+    "c8ad7b8191976aca0943735ef5686a342e174e731f67c42f9a892bfc0aebb780",
+    "0e26b342e400b7893bbec1705a4a451b708550d5415ea3b82f5ce3bcb201eb5a",
+    "921fe91f93200a60cff8f5d3eb343a8f587b5ba35bbeef407659bcbde5766565",
+    "39471902929bfa9a875f63eb75547983445e0cc76ce59b740ebd9fca6577c608",
+    "2886310a94e6cbe6fe467f5d17363760e7a01175c91e7476857fe0c264aeb7eb",
+    "d51e7b153a9bcfe6704a324d996619cc780fe8ef160d1e3a249a2e31198396d3",
+    "d83c0ad4c9aba699f311b541716e40bf441f3c369e1b456821baebb1a2fbea6a"
+  ]
 }

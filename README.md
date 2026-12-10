@@ -21,6 +21,63 @@ The design scenario is a traders' cooperative whose treasurer should not be
 the only person who can move the money. No treasurer has confirmed a quote
 for this build; none is invented here.
 
+## Live on preprod
+
+The treasury below is the deployment in `deployments/preprod.json`. Reads use
+public Koios. Attacks in the table are evaluations: they are not submitted,
+so they have no transaction id. The outcome cells are empty until the next
+run fills them.
+
+Two officers still can swap a stateless spender script, including the fee cap
+or the pause gate, because those hashes cannot be fixed inside `officers_auth`
+without a script-hash cycle. They cannot close the wallet.
+
+| | |
+| --- | --- |
+| Wallet | [addr_test1wpaets4pmhktkav0p45dum4wsprmydjqj0hchruvkcxm6js4hm958](https://preprod.cardanoscan.io/address/addr_test1wpaets4pmhktkav0p45dum4wsprmydjqj0hchruvkcxm6js4hm958) |
+| Wallet policy | `7b95c2a1ddecbb758f0d68de6eae8047b2364093ef8b8f8cb60dbd4a` |
+| Pointer | [address](https://preprod.cardanoscan.io/address/addr_test1wp0kyq8jvsc3n6ay3d0gzg098njpl3an3hkukkqrgzegdys0k9d69) · `cd5d53e51655c271a0b22f6910e3789b1e8314136281a4f77b8a0c8f` |
+| Officer settings | [address](https://preprod.cardanoscan.io/address/addr_test1wzd00dmk5uvjn2ss6mg820xjznp7ty4qh2macktxt65hz8q60gl6g) · `9af7b776a71929aa10d6d0753cd214c3e592a0bab7dc59665ea9711c` |
+| Pause settings | [address](https://preprod.cardanoscan.io/address/addr_test1wp0s3duwwgqs3twp2cpzcpcw9ngtrqy4xzjpkhnj29guu6qtgz23p) · `5f08b78e720108adc156022c070e2cd0b1809530a41b5e725151ce68` |
+
+Deploy transactions, in order:
+
+1. [efbf71dde4c2c5b92c2033f6898e39f4f22cd19dfec78c0c7e80f8de515e2474](https://preprod.cardanoscan.io/transaction/efbf71dde4c2c5b92c2033f6898e39f4f22cd19dfec78c0c7e80f8de515e2474)
+2. [c38e5bc614a1dc575bada66ed87cd48f7fbb28dc6938d9a187c690889702d953](https://preprod.cardanoscan.io/transaction/c38e5bc614a1dc575bada66ed87cd48f7fbb28dc6938d9a187c690889702d953)
+3. [50fae8a26a044051ac62173d631799558813274e269e8b4e15e90134f95f558a](https://preprod.cardanoscan.io/transaction/50fae8a26a044051ac62173d631799558813274e269e8b4e15e90134f95f558a)
+4. [c8ad7b8191976aca0943735ef5686a342e174e731f67c42f9a892bfc0aebb780](https://preprod.cardanoscan.io/transaction/c8ad7b8191976aca0943735ef5686a342e174e731f67c42f9a892bfc0aebb780)
+5. [0e26b342e400b7893bbec1705a4a451b708550d5415ea3b82f5ce3bcb201eb5a](https://preprod.cardanoscan.io/transaction/0e26b342e400b7893bbec1705a4a451b708550d5415ea3b82f5ce3bcb201eb5a)
+6. [921fe91f93200a60cff8f5d3eb343a8f587b5ba35bbeef407659bcbde5766565](https://preprod.cardanoscan.io/transaction/921fe91f93200a60cff8f5d3eb343a8f587b5ba35bbeef407659bcbde5766565)
+7. [39471902929bfa9a875f63eb75547983445e0cc76ce59b740ebd9fca6577c608](https://preprod.cardanoscan.io/transaction/39471902929bfa9a875f63eb75547983445e0cc76ce59b740ebd9fca6577c608)
+8. [2886310a94e6cbe6fe467f5d17363760e7a01175c91e7476857fe0c264aeb7eb](https://preprod.cardanoscan.io/transaction/2886310a94e6cbe6fe467f5d17363760e7a01175c91e7476857fe0c264aeb7eb)
+9. [d51e7b153a9bcfe6704a324d996619cc780fe8ef160d1e3a249a2e31198396d3](https://preprod.cardanoscan.io/transaction/d51e7b153a9bcfe6704a324d996619cc780fe8ef160d1e3a249a2e31198396d3)
+10. [d83c0ad4c9aba699f311b541716e40bf441f3c369e1b456821baebb1a2fbea6a](https://preprod.cardanoscan.io/transaction/d83c0ad4c9aba699f311b541716e40bf441f3c369e1b456821baebb1a2fbea6a)
+
+[Deposit of 200 tADA](https://preprod.cardanoscan.io/transaction/d204743bed8944243b4569478db80d16375c201a9549fab31db5fc27ec350a37).
+
+[2-of-3 payment of 50 tADA to supplier 1](https://preprod.cardanoscan.io/transaction/b6a586da17377d546aa5c9081d2f2fbad2018c67a94eee08d28bd4d6ca16a2b1).
+The treasury moved from 210 tADA to 160 tADA. 450 of the 500 tADA period cap
+was still left. The fee was 1.034021 tADA.
+
+| Attack | Outcome |
+| --- | --- |
+| Over the period cap | |
+| Unlisted address | |
+| Single signature | |
+
+## Two minutes, for a judge
+
+1. Open HOSTED_URL. The page is preprod, public Koios, and the deployment
+   record bundled at build. No wallet and no API key.
+2. Read the ledger: balance, period cap used and left, 2-of-3 officers,
+   suppliers, and whether payouts are paused.
+3. Use the address and transaction links for the wallet, the pointer, the
+   settings and pause scripts, the ten deploy transactions, the 200 tADA
+   deposit, and the 50 tADA payment.
+4. Open **Try to break it**. The three rows are recorded evaluations. They
+   were not submitted. Connecting a CIP-30 wallet is optional and is only
+   for an officer who wants to sign.
+
 ## Run
 
 ```bash
@@ -46,21 +103,30 @@ token; Koios answers that with 403.
 
 Copy `off-chain/.env.example` to `off-chain/.env.local` for the deployer
 mnemonic and `SUPPLIER_ADDRESSES`. Do not commit that file. The dashboard
-loads with no key.
+loads with no key. The live addresses are in [Live on preprod](#live-on-preprod).
 
 Only the deployer needs faucet tADA. A deploy ties up about 215 ADA, mostly
 in min-UTxO and reference-script deposits that a later spend can recover.
 The other officers only sign. They do not need a balance.
 
-| | |
+### Hosting the dashboard
+
+Vercel serves the static build. In the project settings set the root
+directory to the repository root (`.`), not `frontend/`. No environment
+variables are required: the page uses public Koios and the committed
+`deployments/preprod.json`.
+
+| Setting | Value |
 | --- | --- |
-| Wallet address | *(deploy to preprod)* |
-| Wallet policy | *(deploy to preprod)* |
-| Officer settings policy | *(deploy to preprod)* |
-| Pause settings policy | *(deploy to preprod)* |
-| Pointer policy | *(deploy to preprod)* |
-| `officers_auth` | *(deploy to preprod)* |
-| `pause_gate` | *(deploy to preprod)* |
+| Root directory | `.` |
+| Install command | `npm ci --prefix off-chain --no-fund --no-audit && npm ci --prefix frontend --no-fund --no-audit` |
+| Build command | `bash scripts/vercel-build.sh` |
+| Output directory | `frontend/dist` |
+| Environment variables | none |
+
+`vercel.json` at the repository root sets the install command, the build
+command, and the output directory. The build script installs Aiken and
+`just`, runs `just build`, then the frontend production build.
 
 ## What is ours and what is Contracts Library
 
@@ -107,8 +173,8 @@ Counted from the suites in this repository:
 
 | Suite | Count |
 | --- | --- |
-| Aiken (`just test-on-chain`) | 39, including the 12 attack cases |
-| MeshJS unit (`off-chain`, no devnet) | 20 |
+| Aiken (`just test-on-chain`) | 42, including the 12 attack cases |
+| MeshJS unit (`off-chain`, no devnet) | 34, including chain time, attack-report, and faucet-retry cases |
 | Devnet | 1 test: deposit, a valid spend, refusal of an over-cap spend, an unlisted address, and a single signature. It runs when Yaci DevKit is up and skips otherwise. |
 
 ## Attack matrix
