@@ -582,7 +582,16 @@ export function App() {
 }
 
 function Defense({ evidence }: { evidence: EvidenceFile | null }) {
-  const rows = evidence?.attacks ?? [];
+  const stepRows = (evidence?.demo?.steps ?? [])
+    .filter((step) => step.label === "validator refusal" || step.label === "application guard")
+    .map((step) => ({
+      id: step.name,
+      label: step.label as "validator refusal" | "application guard",
+      detail: step.raw ?? "",
+      raw: step.raw,
+      mode: "default" as const,
+    }));
+  const rows = [...(evidence?.attacks ?? []), ...stepRows];
   const validators = rows.filter((row) => row.label === "validator refusal").length;
   const guards = rows.filter((row) => row.label === "application guard").length;
   return (

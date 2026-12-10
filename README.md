@@ -68,6 +68,33 @@ Deploy transactions, in order:
 The treasury moved from 210 tADA to 160 tADA. 450 of the 500 tADA period cap
 was still left. The fee was 1.034021 tADA.
 
+Pause demo, run on 10 Dec 2026 at about 23:11 WAT (`npm run demo:pause`):
+
+| Step | Result |
+| --- | --- |
+| Propose pause | [7502d9d5…8e4c](https://preprod.cardanoscan.io/transaction/7502d9d56650b7d44c90c6f3b9a948014c6311a30f5a040ef52c2e17aed28e4c) |
+| Apply pause | [880137ae…c5d2](https://preprod.cardanoscan.io/transaction/880137ae5cb0dc1f7bf5da62bb2fc1e8610ec5239d49a282a77b33e9cf50c5d2) |
+| Payment while paused | Refused on chain, evaluated and not submitted: `withdrawal: script evaluation failed: Reward[0] failed: Error evaluated`, script `58adcd23d9caf2f2ef50d1e7a759b33150e4d7f923b79f6fbdcaedc8` (`pause_gate`) |
+| Propose resume | [27267ecb…7f85](https://preprod.cardanoscan.io/transaction/27267ecb747da5ea78680f1a8ac9710234ac549a4887c1ae5049abd0b0107f85) |
+| Apply resume | [93ac180b…fac8](https://preprod.cardanoscan.io/transaction/93ac180b339cc98cdcb9ded24361628bbfe0fd67a00a9a6b1fddbdca1307fac8) |
+| 2-of-3 payment of 10 tADA to supplier 1 | [696a2867…8ed2](https://preprod.cardanoscan.io/transaction/696a2867694885a6a873079adafbfe77a311288acb9fbc7b65550ce21ee18ed2) |
+
+After it the treasury holds 150 tADA, with 10 tADA used and 490 of the 500 tADA
+period cap left.
+
+`demo:attacks` evaluated all twelve attacks. Validator refusals, with the
+refusing script: unlisted address (`allow_list`), single signature (wallet),
+inflated fee (`fee_cap` `8222511d…`), junk token deposit (`deposit_allow`
+`848f8cd4…`), replay in a past period, double spend in a period, and a period
+boundary cross (all three by the period validator `d398e08f…`). Four rows are
+not refusals and are labelled `other` in `evidence/preprod-demo.json` with the
+raw reason: the pause and officer-delay attacks need a live prerequisite, and
+two oversized transactions exceed the 16384-byte limit. Over the period cap is
+refused by the app guard only. An on-chain evaluation of it (`npm run
+demo:over-cap`) cannot be built today: the treasury holds 160 tADA, less than
+the 500 tADA cap, so the transaction would pay out more than the wallet holds.
+The period validator's own over-cap check is the Aiken test `attack_over_cap`.
+
 Run on 10 Dec 2026 at about 22:00 WAT against the live preprod deployment
 (`npx tsx src/cli.ts attack <id>`). Each attack was evaluated, not submitted.
 
