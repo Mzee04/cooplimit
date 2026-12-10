@@ -31,6 +31,9 @@ export type CoopDeployment = {
   allowListHash: string;
   feeCapHash: string;
   depositAllowHash: string;
+  /** Set by deploy. Absent in the placeholder file. */
+  stage?: "done";
+  txHashes?: string[];
 };
 
 export const PLACEHOLDER: CoopDeployment = {

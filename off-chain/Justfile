@@ -2,7 +2,7 @@
 # Part of cooplimit
 
 _install:
-    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then if [ -n "$${CI:-}" ]; then npm ci --no-fund --no-audit; else npm install --no-fund --no-audit --loglevel=error; fi; fi
 
 build: _install
     @npm run --silent build

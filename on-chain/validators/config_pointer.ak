@@ -55,8 +55,13 @@ validator config_pointer(seed: OutputReference, lock_hash: ScriptHash) {
   }
 }
 
-/// The pointer NFT sits here forever. Spending it would let someone point
-/// `officers_auth` at a different Settings instance.
+/// The pointer NFT sits here forever.
+///
+/// This validator must stay free of any spend path. A branch that returned
+/// true, even for an "admin", would let that spend rewrite the datum and
+/// point `officers_auth` at a different Settings instance. There is no
+/// migration redeemer on purpose. Replacing the treasury means deploying a
+/// new pointer, not spending this one.
 validator pointer_lock {
   spend(_datum: Option<Data>, _redeemer: Data, _input: OutputReference, _self: Transaction) {
     False

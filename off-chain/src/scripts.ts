@@ -87,6 +87,14 @@ export type ScriptSeeds = {
   networkId?: 0 | 1;
 };
 
+/** Mesh's script parameters take a JS number. Reject values that are not exact. */
+export function safeInteger(value: bigint, label: string): number {
+  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error(`${label} must be between 0 and ${Number.MAX_SAFE_INTEGER}.`);
+  }
+  return Number(value);
+}
+
 function outputRef(seed: OutRef) {
   return mConStr0([seed.txHash, seed.outputIndex]);
 }
@@ -163,7 +171,7 @@ export function deriveScripts(blueprint: Blueprint, seeds: ScriptSeeds): Derived
     wallet: walletCred,
     walletTokenName: WALLET_TOKEN_NAME,
     interval: seeds.periodIntervalMs ?? PERIOD_INTERVAL_MS,
-    maxSpend: Number(seeds.maxSpendLovelace ?? MAX_SPEND_LOVELACE),
+    maxSpend: safeInteger(seeds.maxSpendLovelace ?? MAX_SPEND_LOVELACE, "maxSpend"),
   });
   const allow = fullRecipientAllowListScript({
     wallet: walletCred,
@@ -173,7 +181,7 @@ export function deriveScripts(blueprint: Blueprint, seeds: ScriptSeeds): Derived
   const fee = feeCapScript({
     wallet: walletCred,
     walletTokenName: WALLET_TOKEN_NAME,
-    maxFee: Number(seeds.maxFeeLovelace ?? MAX_FEE_LOVELACE),
+    maxFee: safeInteger(seeds.maxFeeLovelace ?? MAX_FEE_LOVELACE, "maxFee"),
   });
   const deposit = assetDepositAllowListScript({
     wallet: walletCred,

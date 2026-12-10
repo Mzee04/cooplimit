@@ -1,10 +1,10 @@
 import { MeshWallet } from "@meshsdk/core";
 
 import { ATTACKS, type AttackId } from "./parameters.js";
-import { CoopLimit, chainTime } from "./cooplimit.js";
+import { CoopLimit, chainTime, paymentKeyHash, selectSigners } from "./cooplimit.js";
 import { deployTreasury } from "./deploy.js";
 import { isDeployed } from "./deployment.js";
-import { CoopRefusal, evaluationText } from "./review.js";
+import { CoopRefusal } from "./review.js";
 import {
   createProvider,
   createWallet,
@@ -63,6 +63,12 @@ function printTx(network: string, hash: string): void {
 
 async function deploy(): Promise<void> {
   const env = requireEnv();
+  const existing = loadDeployment(deploymentPath(env.provider.kind === "yaci" ? "devnet" : env.network));
+  if (existing && isDeployed(existing)) {
+    console.log(`Already deployed (${existing.stage ?? "done"}). Wallet ${existing.walletAddress}`);
+    console.log("A partial file is not resumed automatically: the one-shot seeds are spent. Move that file aside to deploy again.");
+    return;
+  }
   const provider = createProvider(env.provider);
   const network = await resolveNetwork(env, provider);
   const words = env.officers.length >= 2 ? env.officers : [env.mnemonic, ...env.officers];
@@ -79,23 +85,12 @@ async function deploy(): Promise<void> {
     }
     officers.push(wallet);
   }
-  let suppliers = env.suppliers;
+  const suppliers = env.suppliers;
   if (suppliers.length === 0) {
-    const supplier = new MeshWallet({
-      networkId: env.networkId,
-      fetcher: provider,
-      submitter: provider,
-      key: {
-      type: "mnemonic",
-      words: (() => {
-        const brewed = MeshWallet.brew();
-        return Array.isArray(brewed) ? brewed : String(brewed).split(" ");
-      })(),
-    },
-    });
-    await supplier.init();
-    suppliers = [await supplier.getChangeAddress()];
-    console.log(`Generated a supplier address: ${suppliers[0]}`);
+    throw new Error("Set SUPPLIER_ADDRESSES to one or more bech32 addresses. A supplier is not generated.");
+  }
+  if (env.network === "mainnet") {
+    throw new Error("CoopLimit refuses mainnet.");
   }
   const { deployment, txHashes } = await deployTreasury({
     provider,
@@ -128,28 +123,39 @@ async function deposit(ada: string): Promise<void> {
   const { coop, wallets, provider, env } = await connect();
   const address = await wallets[0]!.getChangeAddress();
   if (await topupOnDevnet(provider, address, "10000")) console.log("Funded the payer from the devnet faucet.");
-  const built = await coop.deposit(BigInt(ada) * 1_000_000n);
+  const built = await coop.deposit(parseWholeAda(ada));
   const hash = await signAndSend(built, [wallets[0]!], provider, address);
   console.log(`Deposited ${ada} ADA.`);
   printTx(env.network, hash);
 }
 
-async function pay(addressTo: string, ada: string): Promise<void> {
-  const { coop, wallets, provider, env, deployment } = await connect();
-  const signers = deployment.officers.slice(0, deployment.threshold);
-  const signingWallets = wallets.slice(0, deployment.threshold);
-  if (signingWallets.length < deployment.threshold) {
-    throw new Error(`Need ${deployment.threshold} officer mnemonics to pay. Set OFFICER1_MNEMONIC, OFFICER2_MNEMONIC and OFFICER3_MNEMONIC.`);
+function parseWholeAda(ada: string): bigint {
+  if (!/^\d+$/.test(ada)) throw new Error("Amount must be a whole number of ADA, with no fractional part.");
+  return BigInt(ada) * 1_000_000n;
+}
+
+async function signingWallets(wallets: Awaited<ReturnType<typeof connect>>["wallets"], officers: string[], threshold: number) {
+  const available = [];
+  for (const wallet of wallets) {
+    available.push({ hash: paymentKeyHash(await wallet.getChangeAddress()), wallet });
   }
-  const built = await coop.pay(addressTo, BigInt(ada) * 1_000_000n, signers);
-  const hash = await signAndSend(built, signingWallets, provider, await wallets[0]!.getChangeAddress());
-  console.log(`Paid ${ada} ADA to ${addressTo}.`);
+  return selectSigners(officers, threshold, available);
+}
+
+async function pay(addressTo: string, ada: string): Promise<void> {
+  const { coop, wallets, provider, env } = await connect();
+  const view = await coop.view();
+  const chosen = await signingWallets(wallets, view.officers, view.threshold);
+  const built = await coop.pay(addressTo, parseWholeAda(ada), chosen.map((item) => item.hash));
+  const hash = await signAndSend(built, chosen.map((item) => item.wallet), provider, await wallets[0]!.getChangeAddress());
+  console.log(`Submitted. The indexer has seen ${hash}. Confirm it on an explorer before treating the payment as final.`);
   printTx(env.network, hash);
 }
 
 async function setPaused(paused: boolean): Promise<void> {
-  const { coop, wallets, provider, env, deployment } = await connect();
-  const signing = wallets.slice(0, deployment.threshold);
+  const { coop, wallets, provider, env } = await connect();
+  const view = await coop.view();
+  const signing = (await signingWallets(wallets, view.officers, view.threshold)).map((item) => item.wallet);
   const address = await wallets[0]!.getChangeAddress();
   const proposal = await coop.proposePause(paused);
   const proposeHash = await signAndSend(proposal.built, signing, provider, address);
@@ -166,30 +172,37 @@ async function setPaused(paused: boolean): Promise<void> {
 async function proposeOfficers(list: string, thresholdRaw: string): Promise<void> {
   const members = list.split(",").map((item) => item.trim()).filter(Boolean);
   const threshold = Number(thresholdRaw);
-  const { coop, wallets, provider, env, deployment } = await connect();
+  const { coop, wallets, provider, env } = await connect();
+  const view = await coop.view();
+  const signing = (await signingWallets(wallets, view.officers, view.threshold)).map((item) => item.wallet);
   const proposal = await coop.proposeOfficers(members, threshold);
-  const hash = await signAndSend(proposal.built, wallets.slice(0, deployment.threshold), provider, await wallets[0]!.getChangeAddress());
+  const hash = await signAndSend(proposal.built, signing, provider, await wallets[0]!.getChangeAddress());
   console.log(`Proposed a new officer set. Apply after ${new Date(proposal.applyAfter).toISOString()}.`);
   printTx(env.network, hash);
 }
 
 async function applyOfficers(): Promise<void> {
-  const { coop, wallets, provider, env, deployment } = await connect();
+  const { coop, wallets, provider, env } = await connect();
+  const view = await coop.view();
+  const signing = (await signingWallets(wallets, view.officers, view.threshold)).map((item) => item.wallet);
   const built = await coop.applyOfficers();
-  const hash = await signAndSend(built, wallets.slice(0, deployment.threshold), provider, await wallets[0]!.getChangeAddress());
+  const hash = await signAndSend(built, signing, provider, await wallets[0]!.getChangeAddress());
   console.log("Applied the officer change.");
+  console.log("Supplier addresses did not change. Officer change addresses stay spendable until set-suppliers is run. That update is immediate: the allow-list is a script parameter, not a settings value, so it has no apply delay.");
   printTx(env.network, hash);
 }
 
 async function setSuppliers(list: string): Promise<void> {
   const suppliers = list.split(",").map((item) => item.trim()).filter(Boolean);
   const { coop, wallets, provider, env, deployment } = await connect();
+  const view = await coop.view();
+  const signing = (await signingWallets(wallets, view.officers, view.threshold)).map((item) => item.wallet);
   const { built, allowHash } = await coop.setSuppliers(suppliers);
-  const hash = await signAndSend(built, wallets.slice(0, deployment.threshold), provider, await wallets[0]!.getChangeAddress());
+  const hash = await signAndSend(built, signing, provider, await wallets[0]!.getChangeAddress());
   deployment.suppliers = suppliers;
   deployment.allowListHash = allowHash;
   saveDeployment(deployment);
-  console.log("Supplier allow-list updated.");
+  console.log("Supplier allow-list updated in this transaction. There is no apply delay.");
   printTx(env.network, hash);
 }
 
@@ -239,9 +252,11 @@ async function main(): Promise<void> {
       await setSuppliers(args[0]);
       break;
     case "close": {
-      const { coop, wallets, provider, env, deployment } = await connect();
+      const { coop, wallets, provider, env } = await connect();
+      const view = await coop.view();
+      const signing = (await signingWallets(wallets, view.officers, view.threshold)).map((item) => item.wallet);
       const built = await coop.close();
-      const hash = await signAndSend(built, wallets.slice(0, deployment.threshold), provider, await wallets[0]!.getChangeAddress());
+      const hash = await signAndSend(built, signing, provider, await wallets[0]!.getChangeAddress());
       console.log("Wallet closed. This cannot be undone.");
       printTx(env.network, hash);
       break;
@@ -264,7 +279,7 @@ main().catch((err) => {
   if (err instanceof CoopRefusal) {
     console.error(`Refused: ${err.message}`);
   } else {
-    console.error(evaluationText(err));
+    console.error(err instanceof Error ? err.message : err);
   }
   process.exit(1);
 });

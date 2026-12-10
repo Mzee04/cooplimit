@@ -5,14 +5,19 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173",
-    "build": "tsc --noEmit && vite build",
+    "build": "mkdir -p public && cp ../deployments/preprod.json public/preprod.json && tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 5173"
   },
   "dependencies": {
     "@meshsdk/core": "2.0.1",
+    "buffer": "^6.0.3",
     "cooplimit-off-chain": "file:../off-chain",
+    "crypto-browserify": "^3.12.1",
+    "events": "^3.3.0",
+    "process": "^0.11.10",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "stream-browserify": "^3.0.0"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",

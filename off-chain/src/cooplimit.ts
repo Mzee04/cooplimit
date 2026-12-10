@@ -1,5 +1,6 @@
 import {
   ForgeScript,
+  MeshWallet,
   type BuiltTx,
   type IFetcher,
   type ISubmitter,
@@ -23,7 +24,6 @@ import {
   proposeParts,
   settingsDatumToData,
   slotStart,
-  walletCloseParts,
   walletConfigToData,
   walletDepositParts,
   walletSpendParts,
@@ -40,7 +40,6 @@ import { bundledBlueprint } from "./blueprint.generated.js";
 import type { Blueprint } from "./blueprint.js";
 import type { CoopDeployment } from "./deployment.js";
 import {
-  ATTACKS,
   LANGUAGE_VERSION,
   MAX_FEE_LOVELACE,
   MAX_SPEND_LOVELACE,
@@ -48,7 +47,14 @@ import {
   WALLET_TOKEN_NAME,
   type AttackId,
 } from "./parameters.js";
-import { evaluationText, reviewPay } from "./review.js";
+import {
+  acceptedAttack,
+  type AttackResult,
+  classifyAttackError,
+  CoopRefusal,
+  PrerequisiteMissing,
+  reviewPay,
+} from "./review.js";
 import { deriveScripts, type DerivedScripts } from "./scripts.js";
 import {
   decodePaused,
@@ -69,6 +75,7 @@ export type Chain = IFetcher & ISubmitter;
 
 export type TreasuryView = {
   balanceLovelace: bigint;
+  asOf: number;
   paused: boolean;
   pauseApplyAfter: number | null;
   pendingPause: boolean | null;
@@ -87,13 +94,6 @@ export type TreasuryView = {
   pausePolicyId: string;
 };
 
-export type AttackResult = {
-  id: AttackId;
-  refused: boolean;
-  reason: string;
-  detail: string;
-};
-
 const SETTINGS_LABEL = "settings";
 
 function unitOf(policyId: string, tokenName: string): string {
@@ -102,7 +102,10 @@ function unitOf(policyId: string, tokenName: string): string {
 
 function lovelaceOf(utxo: UTxO): bigint {
   const hit = utxo.output.amount.find((asset) => asset.unit === "lovelace");
-  return BigInt(hit?.quantity ?? "0");
+  if (!hit || !/^\d+$/.test(hit.quantity)) {
+    throw new Error("That UTxO does not carry an integer lovelace amount.");
+  }
+  return BigInt(hit.quantity);
 }
 
 function findByUnit(utxos: UTxO[], unit: string): UTxO | undefined {
@@ -110,9 +113,15 @@ function findByUnit(utxos: UTxO[], unit: string): UTxO | undefined {
 }
 
 /**
- * Yaci Store's address query returns both `data_hash` and `inline_datum`, and
- * the hash does not match the datum Mesh hashes. The inline datum is the one
- * the script reads, so drop the hash and let the builder recompute it.
+ * Prefer an inline datum over the indexer's `data_hash`.
+ *
+ * Yaci Store's address endpoint returns both, and its hash does not match the
+ * datum Mesh recomputes, so a spend of that UTxO is rejected before evaluation.
+ * Blockfrost and Koios are expected to return a matching pair. Dropping the
+ * hash whenever an inline datum is present lets the builder hash the datum
+ * itself. This assumes `plutusData` is the datum the script will see. If an
+ * indexer put a wrong inline datum and a correct hash, this would hide the
+ * mismatch; we have only observed the opposite on Yaci.
  */
 function trustInlineDatum(utxo: UTxO): UTxO {
   if (!utxo.output.plutusData || !utxo.output.dataHash) return utxo;
@@ -158,6 +167,9 @@ export class CoopLimit {
     this.provider = input.provider;
     this.network = input.network;
     this.deployment = input.deployment;
+    if (input.deployment.network === "mainnet" || input.deployment.networkId === 1) {
+      throw new Error("CoopLimit refuses mainnet keys and mainnet transactions.");
+    }
     this.payer = input.payer;
     this.scripts = deriveScripts(requireBlueprint(input.blueprint ?? bundledBlueprint), {
       pointerSeed: input.deployment.pointerSeed,
@@ -175,6 +187,14 @@ export class CoopLimit {
       pauseDelayMs: input.deployment.pauseDelayMs,
       networkId: input.deployment.networkId,
     });
+  }
+
+  private async actingOfficers(): Promise<string[]> {
+    const view = await this.view();
+    if (view.officers.length < view.threshold) {
+      throw new Error("The officer set on chain is smaller than its threshold.");
+    }
+    return view.officers.slice(0, view.threshold);
   }
 
   private builder(): TxBuilder {
@@ -224,7 +244,7 @@ export class CoopLimit {
     return [...this.deployment.suppliers, ...this.deployment.officerAddresses];
   }
 
-  async view(now = Date.now()): Promise<TreasuryView> {
+  async view(now?: number): Promise<TreasuryView> {
     const [wallet, settings, pause] = await Promise.all([
       this.walletUtxo(),
       this.settingsUtxo(),
@@ -242,7 +262,9 @@ export class CoopLimit {
     const config = decodeWalletConfig(settingsView.current);
     const pendingConfig = settingsView.next ? decodeWalletConfig(settingsView.next) : null;
     const maxSpend = BigInt(this.deployment.maxSpendLovelace);
+    const asOf = now ?? (await chainTime(this.provider));
     return {
+      asOf,
       balanceLovelace: lovelaceOf(wallet),
       paused: decodePaused(pauseView.current),
       pendingPause: pauseView.next ? decodePaused(pauseView.next) : null,
@@ -254,7 +276,7 @@ export class CoopLimit {
       officerApplyAfter: settingsView.nextApply,
       suppliers: this.deployment.suppliers,
       period,
-      remainingLovelace: remainingSpend(period, now, this.deployment.periodIntervalMs, maxSpend),
+      remainingLovelace: remainingSpend(period, asOf, this.deployment.periodIntervalMs, maxSpend),
       maxSpendLovelace: maxSpend,
       walletAddress: this.deployment.walletAddress,
       walletPolicyId: this.deployment.walletPolicyId,
@@ -292,19 +314,30 @@ export class CoopLimit {
     check = true,
   ): Promise<BuiltTx> {
     const snapshot = await this.view();
+    const currentSigners = signers.filter((hash) => snapshot.officers.includes(hash));
     if (check) {
       reviewPay({
         paused: snapshot.paused,
         recipient,
         allowed: this.allowedAddresses(),
-        signers: signers.length,
+        signers,
+        officers: snapshot.officers,
         threshold: snapshot.threshold,
         amount: lovelace,
-        alreadySpent: snapshot.period.accSpend,
+        period: snapshot.period,
+        nowMs: snapshot.asOf,
+        intervalMs: this.deployment.periodIntervalMs,
         maxSpend: snapshot.maxSpendLovelace,
+        fee: 0n,
+        maxFee: BigInt(this.deployment.maxFeeLovelace),
       });
     }
-    return this.spend(recipient, lovelace, signers, snapshot.period);
+    return this.spend(
+      recipient,
+      lovelace,
+      check ? currentSigners : signers,
+      snapshot.period,
+    );
   }
 
   private async spend(
@@ -432,7 +465,7 @@ export class CoopLimit {
     const validFrom = slotStart(this.builder(), await chainTime(this.provider));
     const built = await this.builder().build(
       [
-        ...officerGuards(this.deployment.officers.slice(0, this.deployment.threshold)),
+        ...officerGuards(await this.actingOfficers()),
         proposeParts({
           script,
           settingsUtxo: utxo,
@@ -464,7 +497,7 @@ export class CoopLimit {
     const from = validFrom ?? slotStart(this.builder(), await chainTime(this.provider));
     return this.builder().build(
       [
-        ...officerGuards(this.deployment.officers.slice(0, this.deployment.threshold)),
+        ...officerGuards(await this.actingOfficers()),
         applyParts({
           script,
           settingsUtxo: utxo,
@@ -511,7 +544,7 @@ export class CoopLimit {
     };
     const built = await this.builder().build(
       [
-        ...officerGuards(this.deployment.officers.slice(0, this.deployment.threshold)),
+        ...officerGuards(await this.actingOfficers()),
         walletUpdatePermissionsParts({
           script: this.scripts.wallet,
           walletUtxo: wallet,
@@ -530,30 +563,9 @@ export class CoopLimit {
   }
 
   async close(): Promise<BuiltTx> {
-    const wallet = await this.walletUtxo();
-    const pointer = await this.pointerUtxo();
-    const settings = await this.settingsUtxo();
-    return this.builder().build(
-      [
-        ...officerGuards(this.deployment.officers.slice(0, this.deployment.threshold)),
-        walletCloseParts({
-          script: this.scripts.wallet,
-          walletTokenName: WALLET_TOKEN_NAME,
-          walletUtxo: wallet,
-          admin: this.scripts.admin,
-          authorizer: authorizerFor(this.scripts),
-          deregisterScripts: [
-            this.scripts.period,
-            this.scripts.allow,
-            this.scripts.fee,
-            this.scripts.pauseGate,
-            this.scripts.deposit,
-          ],
-        }),
-        referenceInput({ utxo: pointer, label: "pointer" }),
-        referenceInput({ utxo: settings, label: "officers" }),
-      ],
-      { payer: this.requirePayer() },
+    throw new CoopRefusal(
+      "refused",
+      "officers_auth refuses every transaction that burns a token. Closing the wallet would skip the period cap, the allow-list, the fee cap and the pause gate, so that path is closed. Move the funds with ordinary payouts, or deploy a new treasury.",
     );
   }
 
@@ -563,68 +575,102 @@ export class CoopLimit {
    * unexpectedly succeeds either.
    */
   async attack(id: AttackId): Promise<AttackResult> {
-    const title = ATTACKS.find((attack) => attack.id === id)?.title ?? id;
+    const hashes = {
+      period: this.deployment.periodHash,
+      allow: this.deployment.allowListHash,
+      wallet: this.deployment.walletPolicyId,
+      fee: this.deployment.feeCapHash,
+      pauseGate: this.deployment.pauseGateHash,
+      settings: this.deployment.settingsPolicyId,
+      deposit: this.deployment.depositAllowHash,
+    };
     try {
       await this.buildAttack(id);
-      return {
-        id,
-        refused: false,
-        reason: `${title} was not refused. The transaction built.`,
-        detail: "evaluation accepted the transaction",
-      };
+      return acceptedAttack(id, "evaluation accepted the transaction");
     } catch (err) {
-      return { id, refused: true, reason: title, detail: evaluationText(err) };
+      return classifyAttackError(id, err, hashes);
     }
   }
 
   private async buildAttack(id: AttackId): Promise<BuiltTx> {
     const snapshot = await this.view();
-    const supplier = this.deployment.suppliers[0] ?? this.deployment.officerAddresses[0];
-    const stranger = this.strangerAddress();
+    if (!this.deployment.suppliers[0]) {
+      throw new PrerequisiteMissing("The deployment has no supplier address.");
+    }
+    const supplier = this.deployment.suppliers[0];
+    const stranger = await freshEnterpriseAddress(this.deployment.networkId);
+    const two = snapshot.officers.slice(0, snapshot.threshold);
     switch (id) {
       case "attack_over_cap":
-        return this.pay(supplier, snapshot.remainingLovelace + 1n, this.twoSigners(), false);
+        return this.pay(supplier, snapshot.remainingLovelace + 1n, two, false);
       case "attack_unlisted_address":
-        return this.pay(stranger, 1_000_000n, this.twoSigners(), false);
+        return this.pay(stranger, 1_000_000n, two, false);
       case "attack_single_signature":
-        return this.pay(supplier, 1_000_000n, this.deployment.officers.slice(0, 1), false);
+        return this.pay(supplier, 1_000_000n, snapshot.officers.slice(0, 1), false);
       case "attack_inflated_fee":
-        return this.spendWithFee(supplier, 1_000_000n, this.twoSigners(), BigInt(this.deployment.maxFeeLovelace) + 1_000_000n);
+        return this.spendWithFee(supplier, 1_000_000n, two, BigInt(this.deployment.maxFeeLovelace) + 1_000_000n);
       case "attack_pay_while_paused":
         if (!snapshot.paused) {
-          throw new Error(
+          throw new PrerequisiteMissing(
             "The brake is off. Pause, wait out the delay, apply, then run this attack so the pause gate is the script that refuses.",
           );
         }
-        return this.pay(supplier, 1_000_000n, this.twoSigners(), false);
+        return this.pay(supplier, 1_000_000n, two, false);
       case "attack_apply_officers_before_delay":
         return this.applyBeforeDelay();
       case "attack_junk_token_deposit":
         return this.junkDeposit();
       case "attack_replay_past_period":
-        return this.spendInPastPeriod(supplier);
+        return this.spendInPastPeriod(supplier, two);
       case "attack_double_spend_period":
-        return this.spendWithLyingState(supplier);
+        return this.spendWithLyingState(supplier, two);
       case "attack_duplicate_allow_list":
-        return this.pay(stranger, 1_000_000n, this.twoSigners(), false);
+        return this.payListedAndStranger(supplier, stranger, two);
       case "attack_nftless_wallet_output":
-        return this.spendWithStrandedOutput(supplier);
+        return this.spendWithStrandedOutput(supplier, two);
       case "attack_period_boundary_cross":
-        return this.spendAcrossBoundary(supplier);
+        return this.spendAcrossBoundary(supplier, two);
       default:
         throw new Error(`Unknown attack ${id satisfies never}`);
     }
   }
 
-  private twoSigners(): string[] {
-    return this.deployment.officers.slice(0, this.deployment.threshold);
-  }
-
-  private strangerAddress(): string {
-    const known = new Set(this.allowedAddresses());
-    const candidate = this.deployment.officerAddresses[0]?.replace(/.$/, "q") ?? "";
-    if (candidate && !known.has(candidate)) return candidate;
-    return "addr_test1vz0pm3a4wan943yt3kjtzykt9wuk77eej3ph2y9s9q9qvsd8s7zzz";
+  /** A real enterprise address from a throwaway key. Not a mutated bech32 string. */
+  private async payListedAndStranger(listed: string, stranger: string, signers: string[]): Promise<BuiltTx> {
+    const wallet = await this.walletUtxo();
+    const settings = await this.settingsUtxo();
+    const pause = await this.pauseUtxo();
+    const builder = this.builder();
+    const now = await chainTime(this.provider);
+    const bounds = this.validity(builder, now);
+    const snapshot = await this.view(now);
+    const next = this.expectTransition(snapshot.period, bounds.from, bounds.until, 2_000_000n);
+    const datum = this.continueDatum(decodeWalletDatum(wallet.output.plutusData ?? ""), next);
+    const change = wallet.output.amount.map((asset) =>
+      asset.unit === "lovelace"
+        ? { unit: "lovelace", quantity: (BigInt(asset.quantity) - 2_000_000n).toString() }
+        : asset,
+    );
+    return builder.build(
+      [
+        walletSpendParts({
+          script: this.scripts.wallet,
+          walletUtxo: wallet,
+          settingsUtxo: settings,
+          datum,
+          payoutAddress: listed,
+          payoutAmount: [{ unit: "lovelace", quantity: "1000000" }],
+          changeAmount: change,
+          signers,
+          spenderScripts: [this.scripts.period, this.scripts.allow, this.scripts.fee, this.scripts.pauseGate],
+          validFrom: bounds.from,
+          validUntil: bounds.until,
+        }),
+        referenceInput({ utxo: pause }),
+        output({ address: stranger, value: { lovelace: 1_000_000n } }),
+      ],
+      { payer: this.requirePayer() },
+    );
   }
 
   private async spendWithFee(recipient: string, lovelace: bigint, signers: string[], fee: bigint): Promise<BuiltTx> {
@@ -667,7 +713,7 @@ export class CoopLimit {
     const utxo = await this.settingsUtxo();
     const view = decodeSettingsDatum(utxo.output.plutusData ?? "");
     if (view.next === null || view.nextApply === null) {
-      throw new Error("There is no pending officer change to apply early. Propose one first.");
+      throw new PrerequisiteMissing("There is no pending officer change to apply early. Propose one first.");
     }
     const pointer = await this.pointerUtxo();
     const tooSoon = Math.max(0, view.nextApply - this.deployment.officerDelayMs);
@@ -678,7 +724,7 @@ export class CoopLimit {
     };
     return this.builder().build(
       [
-        ...officerGuards(this.deployment.officers.slice(0, this.deployment.threshold)),
+        ...officerGuards(await this.actingOfficers()),
         authorizationParts(this.scripts.admin, authorizerFor(this.scripts)),
         referenceInput({ utxo: pointer, label: "pointer" }),
         spend.plutus({
@@ -724,26 +770,26 @@ export class CoopLimit {
     );
   }
 
-  private async spendInPastPeriod(recipient: string): Promise<BuiltTx> {
+  private async spendInPastPeriod(recipient: string, signers: string[]): Promise<BuiltTx> {
     const snapshot = await this.view();
-    const end = snapshot.period.period > 0 ? snapshot.period.period : (Math.floor(Date.now() / this.deployment.periodIntervalMs) + 1) * this.deployment.periodIntervalMs;
+    const end = snapshot.period.period > 0 ? snapshot.period.period : (Math.floor(snapshot.asOf / this.deployment.periodIntervalMs) + 1) * this.deployment.periodIntervalMs;
     const from = end - this.deployment.periodIntervalMs * 2;
     const until = from + 60_000;
-    return this.spend(recipient, 1_000_000n, this.twoSigners(), snapshot.period, { period: end - this.deployment.periodIntervalMs, accSpend: 1_000_000n }, { from, until });
+    return this.spend(recipient, 1_000_000n, signers, snapshot.period, { period: end - this.deployment.periodIntervalMs, accSpend: 1_000_000n }, { from, until });
   }
 
-  private async spendWithLyingState(recipient: string): Promise<BuiltTx> {
+  private async spendWithLyingState(recipient: string, signers: string[]): Promise<BuiltTx> {
     const snapshot = await this.view();
     return this.spend(
       recipient,
       1_000_000n,
-      this.twoSigners(),
+      signers,
       snapshot.period,
       { period: snapshot.period.period, accSpend: 0n },
     );
   }
 
-  private async spendWithStrandedOutput(recipient: string): Promise<BuiltTx> {
+  private async spendWithStrandedOutput(recipient: string, signers: string[]): Promise<BuiltTx> {
     const wallet = await this.walletUtxo();
     const settings = await this.settingsUtxo();
     const pause = await this.pauseUtxo();
@@ -768,7 +814,7 @@ export class CoopLimit {
           payoutAddress: recipient,
           payoutAmount: [{ unit: "lovelace", quantity: "2000000" }],
           changeAmount: change,
-          signers: this.twoSigners(),
+          signers,
           spenderScripts: [this.scripts.period, this.scripts.allow, this.scripts.fee, this.scripts.pauseGate],
           validFrom: bounds.from,
           validUntil: bounds.until,
@@ -783,14 +829,14 @@ export class CoopLimit {
     );
   }
 
-  private async spendAcrossBoundary(recipient: string): Promise<BuiltTx> {
+  private async spendAcrossBoundary(recipient: string, signers: string[]): Promise<BuiltTx> {
     const snapshot = await this.view();
-    const now = await chainTime(this.provider);
+    const now = snapshot.asOf;
     const end = (Math.floor(now / this.deployment.periodIntervalMs) + 1) * this.deployment.periodIntervalMs;
     return this.spend(
       recipient,
       1_000_000n,
-      this.twoSigners(),
+      signers,
       snapshot.period,
       { period: end + this.deployment.periodIntervalMs, accSpend: 1_000_000n },
       { from: end - 30_000, until: end + 30_000 },
@@ -799,9 +845,42 @@ export class CoopLimit {
 }
 
 export function paymentKeyHash(address: string): string {
-  const { pubKeyHash } = deserializeAddress(address);
-  if (!pubKeyHash) throw new Error("That address has no payment key.");
-  return pubKeyHash;
+  if (!/^addr(_test)?1[0-9a-z]+$/.test(address)) {
+    throw new Error("That is not a bech32 Cardano address.");
+  }
+  let decoded: ReturnType<typeof deserializeAddress>;
+  try {
+    decoded = deserializeAddress(address);
+  } catch (err) {
+    throw new Error(err instanceof Error ? err.message : "That address could not be decoded.");
+  }
+  if (!decoded.pubKeyHash) throw new Error("That address has no payment key.");
+  return decoded.pubKeyHash;
+}
+
+/** Pick `threshold` wallets whose key hashes are in the current officer set. */
+export function selectSigners<T extends { hash: string }>(
+  officers: string[],
+  threshold: number,
+  available: T[],
+): T[] {
+  const chosen: T[] = [];
+  for (const hash of officers) {
+    const hit = available.find((item) => item.hash === hash);
+    if (hit && !chosen.some((item) => item.hash === hash)) chosen.push(hit);
+    if (chosen.length >= threshold) return chosen;
+  }
+  throw new Error(
+    `Need ${threshold} of the current officers to sign. Matched ${chosen.length}.`,
+  );
+}
+
+async function freshEnterpriseAddress(networkId: 0 | 1): Promise<string> {
+  const brewed = MeshWallet.brew();
+  const words = Array.isArray(brewed) ? brewed : String(brewed).split(" ");
+  const wallet = new MeshWallet({ networkId, key: { type: "mnemonic", words } });
+  await wallet.init();
+  return wallet.getChangeAddress();
 }
 
 export const FEE_CAP = MAX_FEE_LOVELACE;
