@@ -1,0 +1,39 @@
+{
+  "network": "preprod",
+  "note": "Public transactions already on preprod, plus the three attack results recorded on 10 Dec 2026. Pause-demo steps and raw evaluator text are filled by the scripts. No hash in this file was invented.",
+  "activity": [
+    {
+      "label": "Deposit",
+      "ada": "+200",
+      "txHash": "d204743bed8944243b4569478db80d16375c201a9549fab31db5fc27ec350a37"
+    },
+    {
+      "label": "Payment to supplier 1",
+      "ada": "-50",
+      "txHash": "b6a586da17377d546aa5c9081d2f2fbad2018c67a94eee08d28bd4d6ca16a2b1"
+    }
+  ],
+  "attacks": [
+    {
+      "id": "attack_over_cap",
+      "label": "application guard",
+      "mode": "default",
+      "detail": "Refused by the app guard before a transaction was built (500000001 lovelace asked, 500000000 left). On-chain check: Aiken test attack_over_cap."
+    },
+    {
+      "id": "attack_unlisted_address",
+      "label": "validator refusal",
+      "mode": "default",
+      "detail": "Refused on chain: allow_list script 813f7304…391c failed to evaluate (Reward[1])."
+    },
+    {
+      "id": "attack_single_signature",
+      "label": "validator refusal",
+      "mode": "default",
+      "detail": "Refused on chain: wallet script 7b95c2a1…dbd4a failed to evaluate (Spend[0])."
+    }
+  ],
+  "demo": {
+    "steps": []
+  }
+}

@@ -1,6 +1,7 @@
 node_modules/
 dist/
 public/preprod.json
+public/evidence.json
 .env
 .env.local
 

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { bundledBlueprint } from "./blueprint.generated.js";
 import { ATTACKS, ATTACK_IDS, MAX_FEE_LOVELACE, MAX_SPEND_LOVELACE, THRESHOLD } from "./parameters.js";
-import { acceptedAttack, attackHeadline, attackReport, classifyAttackError, CoopRefusal, mentionsHttpStatus, payChecks, reviewPay } from "./review.js";
+import { acceptedAttack, attackHeadline, attackReport, classifyAttackError, CoopRefusal, evidenceLabel, mentionsHttpStatus, payChecks, previewChecks, reviewPay } from "./review.js";
 import { deriveScripts } from "./scripts.js";
 import { chainTime } from "./cooplimit.js";
 import {
@@ -12,6 +12,8 @@ import {
   decodeWalletConfig,
   decodeWalletDatum,
   periodEnd,
+  scriptDrift,
+  secondsUntilReset,
   protocolSettingsData,
   remainingSpend,
   transitionPeriod,
@@ -141,6 +143,57 @@ describe("payment review", () => {
 
   it("accepts a payment inside the rules", () => {
     expect(() => reviewPay(base)).not.toThrow();
+  });
+
+  it("does not treat missing witnesses or an unknown fee as verified", () => {
+    const rows = previewChecks({
+      ...base,
+      witnesses: [],
+      witnessesKnown: false,
+      fee: null,
+    });
+    expect(rows.find((row) => row.id === "threshold")).toMatchObject({
+      state: "PENDING",
+      detail: "Awaiting 2 approvals",
+    });
+    expect(rows.find((row) => row.id === "fee")).toMatchObject({
+      state: "PENDING",
+      detail: "Not calculated",
+    });
+    expect(rows.find((row) => row.id === "supplier")?.state).toBe("VERIFIED");
+    expect(rows.find((row) => row.id === "period")?.state).toBe("VERIFIED");
+    expect(rows.find((row) => row.id === "unpaused")?.state).toBe("VERIFIED");
+    const over = previewChecks({ ...base, witnesses: base.signers, witnessesKnown: true, fee: 1n, amount: 600n });
+    expect(over.find((row) => row.id === "period")?.state).toBe("FAILED");
+  });
+
+  it("counts the reset from the chain tip, not a stored period that has already ended", () => {
+    const asOf = 700_000;
+    const interval = 600_000;
+    const storedEnd = 600_000;
+    expect(storedEnd - asOf).toBeLessThan(0);
+    expect(secondsUntilReset(asOf, interval)).toBe((periodEnd(asOf, interval) - asOf) / 1000);
+    expect(secondsUntilReset(asOf, interval)).toBeGreaterThan(0);
+  });
+
+  it("reports a spender hash that is no longer the one in the deployment record", () => {
+    const drifted = scriptDrift(["aa", "bb"], { "fee cap": "cc", "pause gate": "bb" });
+    expect(drifted).toEqual(["fee cap cc"]);
+  });
+
+  it("labels an app-guard result separately from a validator refusal", () => {
+    const guard = classifyAttackError(
+      "attack_over_cap",
+      new Error("Over the period cap: 1 lovelace would be spent and 0 lovelace remains."),
+      {},
+    );
+    expect(evidenceLabel(guard)).toBe("application guard");
+    const validator = classifyAttackError(
+      "attack_unlisted_address",
+      new Error("script evaluation failed: Reward[1] failed: Error evaluated"),
+      {},
+    );
+    expect(evidenceLabel(validator)).toBe("validator refusal");
   });
 
   it("refuses a paused treasury", () => {

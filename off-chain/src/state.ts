@@ -16,6 +16,19 @@ export function periodEnd(timeMs: number, intervalMs: number): number {
   return (Math.floor(timeMs / intervalMs) + 1) * intervalMs;
 }
 
+/** Seconds until the period that contains `asOf` ends. Ignores a stored period end. */
+export function secondsUntilReset(asOf: number, intervalMs: number): number {
+  return Math.max(0, Math.ceil((periodEnd(asOf, intervalMs) - asOf) / 1000));
+}
+
+/** Script hashes named in the deployment that are absent from the live wallet datum. */
+export function scriptDrift(liveHashes: string[], expected: Record<string, string>): string[] {
+  const live = new Set(liveHashes.map((hash) => hash.toLowerCase()));
+  return Object.entries(expected).flatMap(([name, hash]) =>
+    hash && !live.has(hash.toLowerCase()) ? [`${name} ${hash}`] : [],
+  );
+}
+
 export type PeriodState = { period: number; accSpend: bigint };
 
 /**

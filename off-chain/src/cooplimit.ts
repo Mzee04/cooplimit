@@ -92,6 +92,9 @@ export type TreasuryView = {
   walletPolicyId: string;
   settingsPolicyId: string;
   pausePolicyId: string;
+  /** Script hashes currently threaded through the wallet datum. */
+  spenderHashes: string[];
+  depositorHashes: string[];
 };
 
 const SETTINGS_LABEL = "settings";
@@ -252,6 +255,17 @@ export class CoopLimit {
     return view.officers.slice(0, view.threshold);
   }
 
+  /** Signers the caller collected, or the first threshold officers when none were named. */
+  private async requiredSigners(signers?: string[]): Promise<string[]> {
+    if (!signers || signers.length === 0) return this.actingOfficers();
+    const view = await this.view();
+    const unique = [...new Set(signers.filter((hash) => view.officers.includes(hash)))];
+    if (unique.length < view.threshold) {
+      throw new Error(`Awaiting ${view.threshold} approvals. Matched ${unique.length}.`);
+    }
+    return unique.slice(0, view.threshold);
+  }
+
   private builder(): TxBuilder {
     return new TxBuilder({ network: this.network, provider: this.provider });
   }
@@ -337,6 +351,8 @@ export class CoopLimit {
       walletPolicyId: this.deployment.walletPolicyId,
       settingsPolicyId: this.deployment.settingsPolicyId,
       pausePolicyId: this.deployment.pausePolicyId,
+      spenderHashes: walletDatum.spenders.map((entry) => entry.scriptHash),
+      depositorHashes: walletDatum.depositors.map((entry) => entry.scriptHash),
     };
   }
 
@@ -402,6 +418,7 @@ export class CoopLimit {
     current: PeriodState,
     stateOverride?: PeriodState,
     validityOverride?: { from: number; until: number },
+    forceInvalidPeriod = false,
   ): Promise<BuiltTx> {
     const wallet = await this.walletUtxo();
     const settings = await this.settingsUtxo();
@@ -412,7 +429,7 @@ export class CoopLimit {
     const spent = lovelace;
     const next =
       stateOverride ??
-      this.expectTransition(current, bounds.from, bounds.until, spent);
+      this.expectTransition(current, bounds.from, bounds.until, spent, forceInvalidPeriod);
     const datum = this.continueDatum(decodeWalletDatum(wallet.output.plutusData ?? ""), next);
     const change = wallet.output.amount.map((asset) =>
       asset.unit === "lovelace"
@@ -445,7 +462,13 @@ export class CoopLimit {
     );
   }
 
-  private expectTransition(current: PeriodState, from: number, until: number, spent: bigint): PeriodState {
+  private expectTransition(
+    current: PeriodState,
+    from: number,
+    until: number,
+    spent: bigint,
+    forceInvalidPeriod = false,
+  ): PeriodState {
     const step = transitionPeriod({
       current,
       validFrom: from,
@@ -454,8 +477,14 @@ export class CoopLimit {
       intervalMs: this.deployment.periodIntervalMs,
       maxSpend: BigInt(this.deployment.maxSpendLovelace),
     });
-    if (!step.ok) throw new Error(step.reason);
-    return step.next;
+    if (step.ok) return step.next;
+    if (!forceInvalidPeriod) throw new Error(step.reason);
+    // Write the over-cap accumulator anyway so the period validator, not this
+    // guard, is what refuses the transaction during evaluation.
+    const interval = this.deployment.periodIntervalMs;
+    const period = (Math.floor(from / interval) + 1) * interval;
+    const already = current.period === period ? current.accSpend : 0n;
+    return { period, accSpend: already + spent };
   }
 
   private validity(builder: TxBuilder, now: number): { from: number; until: number } {
@@ -480,12 +509,12 @@ export class CoopLimit {
     return walletDatumFromDecoded(decoded, this.deployment.periodHash, next);
   }
 
-  async proposePause(paused: boolean): Promise<{ built: BuiltTx; applyAfter: number }> {
-    return this.proposeSettings(await this.pauseUtxo(), this.scripts.pause, protocolSettingsData(paused), this.deployment.pauseDelayMs);
+  async proposePause(paused: boolean, signers?: string[]): Promise<{ built: BuiltTx; applyAfter: number }> {
+    return this.proposeSettings(await this.pauseUtxo(), this.scripts.pause, protocolSettingsData(paused), this.deployment.pauseDelayMs, signers);
   }
 
-  async applyPause(): Promise<BuiltTx> {
-    return this.applySettings(await this.pauseUtxo(), this.scripts.pause);
+  async applyPause(signers?: string[]): Promise<BuiltTx> {
+    return this.applySettings(await this.pauseUtxo(), this.scripts.pause, undefined, signers);
   }
 
   async proposeOfficers(members: string[], threshold: number): Promise<{ built: BuiltTx; applyAfter: number }> {
@@ -509,6 +538,7 @@ export class CoopLimit {
     script: DerivedScripts["settings"],
     newValue: SettingsDatum["current"],
     applyDelay: number,
+    signers?: string[],
   ): Promise<{ built: BuiltTx; applyAfter: number }> {
     const pointer = await this.pointerUtxo();
     const view = decodeSettingsDatum(utxo.output.plutusData ?? "");
@@ -520,7 +550,7 @@ export class CoopLimit {
     const validFrom = slotStart(this.builder(), await chainTime(this.provider));
     const built = await this.builder().build(
       [
-        ...officerGuards(await this.actingOfficers()),
+        ...officerGuards(await this.requiredSigners(signers)),
         proposeParts({
           script,
           settingsUtxo: utxo,
@@ -541,7 +571,12 @@ export class CoopLimit {
     return { built, applyAfter };
   }
 
-  private async applySettings(utxo: UTxO, script: DerivedScripts["settings"], validFrom?: number): Promise<BuiltTx> {
+  private async applySettings(
+    utxo: UTxO,
+    script: DerivedScripts["settings"],
+    validFrom?: number,
+    signers?: string[],
+  ): Promise<BuiltTx> {
     const pointer = await this.pointerUtxo();
     const view = decodeSettingsDatum(utxo.output.plutusData ?? "");
     const datum: SettingsDatum = {
@@ -552,7 +587,7 @@ export class CoopLimit {
     const from = validFrom ?? slotStart(this.builder(), await chainTime(this.provider));
     return this.builder().build(
       [
-        ...officerGuards(await this.actingOfficers()),
+        ...officerGuards(await this.requiredSigners(signers)),
         applyParts({
           script,
           settingsUtxo: utxo,
@@ -629,7 +664,7 @@ export class CoopLimit {
    * not submitted when evaluation fails, and it is not submitted when it
    * unexpectedly succeeds either.
    */
-  async attack(id: AttackId): Promise<AttackResult> {
+  async attack(id: AttackId, options?: { evaluateOnChain?: boolean }): Promise<AttackResult> {
     const hashes = {
       period: this.deployment.periodHash,
       allow: this.deployment.allowListHash,
@@ -640,14 +675,14 @@ export class CoopLimit {
       deposit: this.deployment.depositAllowHash,
     };
     try {
-      await this.buildAttack(id);
+      await this.buildAttack(id, options);
       return acceptedAttack(id, "evaluation accepted the transaction");
     } catch (err) {
       return classifyAttackError(id, err, hashes);
     }
   }
 
-  private async buildAttack(id: AttackId): Promise<BuiltTx> {
+  private async buildAttack(id: AttackId, options?: { evaluateOnChain?: boolean }): Promise<BuiltTx> {
     const snapshot = await this.view();
     if (!this.deployment.suppliers[0]) {
       throw new PrerequisiteMissing("The deployment has no supplier address.");
@@ -657,6 +692,17 @@ export class CoopLimit {
     const two = snapshot.officers.slice(0, snapshot.threshold);
     switch (id) {
       case "attack_over_cap":
+        if (options?.evaluateOnChain) {
+          return this.spend(
+            supplier,
+            snapshot.remainingLovelace + 1n,
+            two,
+            snapshot.period,
+            undefined,
+            undefined,
+            true,
+          );
+        }
         return this.pay(supplier, snapshot.remainingLovelace + 1n, two, false);
       case "attack_unlisted_address":
         return this.pay(stranger, 1_000_000n, two, false);
@@ -925,9 +971,7 @@ export function selectSigners<T extends { hash: string }>(
     if (hit && !chosen.some((item) => item.hash === hash)) chosen.push(hit);
     if (chosen.length >= threshold) return chosen;
   }
-  throw new Error(
-    `Need ${threshold} of the current officers to sign. Matched ${chosen.length}.`,
-  );
+    throw new Error(`Awaiting ${threshold} approvals. Matched ${chosen.length}.`);
 }
 
 async function freshEnterpriseAddress(networkId: 0 | 1): Promise<string> {

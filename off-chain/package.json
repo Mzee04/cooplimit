@@ -31,7 +31,10 @@
     "prestart": "npm run bundle-blueprint",
     "start": "tsx src/cli.ts",
     "pretest": "npm run bundle-blueprint",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "demo:attacks": "tsx src/record-attacks.ts",
+    "demo:over-cap": "tsx src/record-attacks.ts --evaluate-on-chain",
+    "demo:pause": "tsx src/pause-demo.ts"
   },
   "dependencies": {
     "@contracts-library/meshjs": "0.2.0",
