@@ -37,10 +37,10 @@ function explorerPolicy(policyId: string): string {
 const DEMO_DEPOSIT = "d204743bed8944243b4569478db80d16375c201a9549fab31db5fc27ec350a37";
 const DEMO_PAYMENT = "b6a586da17377d546aa5c9081d2f2fbad2018c67a94eee08d28bd4d6ca16a2b1";
 
-const RECORDED_ATTACKS: { id: AttackId; title: string }[] = [
-  { id: "attack_over_cap", title: "Over the period cap" },
-  { id: "attack_unlisted_address", title: "Unlisted address" },
-  { id: "attack_single_signature", title: "Single signature" },
+const RECORDED_ATTACKS: { id: AttackId; title: string; outcome: string }[] = [
+  { id: "attack_over_cap", title: "Over the period cap", outcome: "Refused by the app guard before a transaction was built (500000001 lovelace asked, 500000000 left). On-chain check: Aiken test attack_over_cap." },
+  { id: "attack_unlisted_address", title: "Unlisted address", outcome: "Refused on chain: allow_list script 813f7304…391c failed to evaluate (Reward[1])." },
+  { id: "attack_single_signature", title: "Single signature", outcome: "Refused on chain: wallet script 7b95c2a1…dbd4a failed to evaluate (Spend[0])." },
 ];
 
 function wordsOf(value: string): string[] {
@@ -81,8 +81,13 @@ export function App() {
   const [cip30, setCip30] = useState<{ signTx: (tx: string, partial?: boolean) => Promise<string>; getNetworkId: () => Promise<number> } | null>(null);
   const provider = useMemo(() => {
     if (blockfrost.trim()) return new BlockfrostProvider(blockfrost.trim());
-    if (koios.trim()) return new KoiosProvider("preprod", koios.trim());
-    return new KoiosProvider("preprod");
+    // Public Koios answers preflight but sends no Access-Control-Allow-Origin on the
+    // real response, so a browser cannot call it from another origin. The host
+    // forwards /koios/* to preprod.koios.rest (vercel.json, and the Vite proxy in dev).
+    const koiosProvider = koios.trim() ? new KoiosProvider("preprod", koios.trim()) : new KoiosProvider("preprod");
+    (koiosProvider as unknown as { _axiosInstance: { defaults: { baseURL: string } } })._axiosInstance.defaults.baseURL =
+      `${window.location.origin}/koios`;
+    return koiosProvider;
   }, [blockfrost, koios]);
 
   function openCoop(payer?: MeshWallet): CoopLimit {
@@ -361,7 +366,7 @@ export function App() {
         <section className="panel">
           <h2>Recorded</h2>
           <p>
-            These three attacks are evaluated, not submitted. Building one needs an officer key, so this page shows the recorded rows. There is no transaction link because nothing was submitted. The outcome cells are waiting for the next run.
+            These three attacks are evaluated, not submitted. Building one needs an officer key, so this page shows the recorded rows. There is no transaction link because nothing was submitted. Run on 10 Dec 2026, about 22:00 WAT, against the live preprod deployment.
           </p>
           <table className="recorded">
             <thead>
@@ -371,7 +376,7 @@ export function App() {
               {RECORDED_ATTACKS.map((attack) => (
                 <tr key={attack.id}>
                   <td>{attack.title}</td>
-                  <td>Recorded — outcome not filled yet</td>
+                  <td>{attack.outcome}</td>
                 </tr>
               ))}
             </tbody>
