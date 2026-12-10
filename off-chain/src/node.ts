@@ -123,6 +123,7 @@ export async function resolveNetwork(env: CoopEnv, provider: ChainProvider): Pro
   } catch {
     // Yaci Store has no genesis route. One-second slots are the devnet default.
   }
+  // Yaci Store only. Preprod Koios has no blocks/latest; chainTime reads /tip there.
   const block = await provider.get("blocks/latest");
   const slot = Number(block?.slot);
   const time = Number(block?.time);

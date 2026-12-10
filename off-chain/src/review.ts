@@ -154,7 +154,7 @@ export function classifyAttackError(
     return result(id, "PREREQUISITE_MISSING", title, detail, "");
   }
   if (
-    /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|fetch failed|network|socket|429|502|503|504|timed out|EAI_AGAIN/i.test(
+    /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|fetch failed|network|socket|429|502|503|504|timed out|EAI_AGAIN|\b404\b|query not found|did not return the latest block/i.test(
       text,
     )
   ) {
@@ -199,4 +199,21 @@ function result(
 
 export function acceptedAttack(id: AttackId, detail: string): AttackResult {
   return result(id, "UNEXPECTED_ACCEPTANCE", id, detail, "");
+}
+
+/**
+ * What the CLI and the attack panel should print.
+ * A validator rejection is "Refused". An accepted transaction is "Not refused".
+ * Anything that failed before the validator (provider, network, or build) is "Error".
+ */
+export function attackReport(result: AttackResult): "Refused" | "Not refused" | "Error" {
+  if (result.outcome === "UNEXPECTED_ACCEPTANCE") return "Not refused";
+  if (result.outcome === "EXPECTED_VALIDATOR_REJECTION" || result.outcome === "UNEXPECTED_VALIDATOR_REJECTION") {
+    return "Refused";
+  }
+  return "Error";
+}
+
+export function attackHeadline(result: AttackResult): string {
+  return `${attackReport(result)}: ${result.reason}`;
 }

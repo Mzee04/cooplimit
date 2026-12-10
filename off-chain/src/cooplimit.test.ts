@@ -4,8 +4,9 @@ import { describe, expect, it } from "vitest";
 
 import { bundledBlueprint } from "./blueprint.generated.js";
 import { ATTACKS, ATTACK_IDS, MAX_FEE_LOVELACE, MAX_SPEND_LOVELACE, THRESHOLD } from "./parameters.js";
-import { classifyAttackError, CoopRefusal, payChecks, reviewPay } from "./review.js";
+import { acceptedAttack, attackHeadline, attackReport, classifyAttackError, CoopRefusal, payChecks, reviewPay } from "./review.js";
 import { deriveScripts } from "./scripts.js";
+import { chainTime } from "./cooplimit.js";
 import {
   decodePaused,
   decodeWalletConfig,
@@ -216,6 +217,79 @@ describe("attack classification", () => {
     );
     expect(result.outcome).toBe("INFRASTRUCTURE_ERROR");
     expect(result.refused).toBe(false);
+  });
+
+  it("reports a pre-submit provider error as an error, not as Not refused", () => {
+    const provider = classifyAttackError(
+      "attack_over_cap",
+      new Error('404 Query not Found: blocks/latest'),
+      hashes,
+    );
+    expect(provider.outcome).toBe("INFRASTRUCTURE_ERROR");
+    expect(attackReport(provider)).toBe("Error");
+    expect(attackHeadline(provider)).toBe("Error: attack_over_cap");
+    expect(attackHeadline(provider)).not.toContain("Not refused");
+
+    const build = classifyAttackError(
+      "attack_single_signature",
+      new Error("TxPartError: the builder rejected the transaction before evaluation"),
+      hashes,
+    );
+    expect(build.outcome).toBe("LOCAL_VALIDATION_ERROR");
+    expect(attackReport(build)).toBe("Error");
+    expect(attackHeadline(build)).not.toContain("Not refused");
+  });
+
+  it("reserves Not refused for an accepted transaction and Refused for a validator rejection", () => {
+    const accepted = acceptedAttack("attack_over_cap", "evaluation accepted the transaction");
+    expect(attackReport(accepted)).toBe("Not refused");
+    expect(attackHeadline(accepted)).toBe("Not refused: attack_over_cap");
+
+    const refused = classifyAttackError(
+      "attack_unlisted_address",
+      new Error(`script evaluation failed\nscript: ${hashes.allow}`),
+      hashes,
+    );
+    expect(attackReport(refused)).toBe("Refused");
+    expect(refused.refused).toBe(true);
+  });
+});
+
+describe("chain time", () => {
+  it("reads Koios /tip when blocks/latest is missing", async () => {
+    const calls: string[] = [];
+    const fetcher = {
+      async get(url: string) {
+        calls.push(url);
+        if (url === "blocks/latest") throw new Error("404 Query not Found");
+        if (url === "tip") return [{ hash: "ab", block_time: 1_796_934_328, abs_slot: 141_251_128 }];
+        throw new Error(url);
+      },
+    };
+    await expect(chainTime(fetcher)).resolves.toBe(1_796_934_328_000);
+    expect(calls).toEqual(["blocks/latest", "tip"]);
+  });
+
+  it("reads Blockfrost blocks/latest and does not call Koios tip", async () => {
+    const fetcher = {
+      async get(url: string) {
+        if (url === "blocks/latest") return { time: 1_700_000_100, slot: 5 };
+        throw new Error(`unexpected ${url}`);
+      },
+    };
+    await expect(chainTime(fetcher)).resolves.toBe(1_700_000_100_000);
+  });
+
+  it("falls back to fetchLatestBlock when neither raw route has a clock", async () => {
+    const fetcher = {
+      async get() {
+        throw new Error("404");
+      },
+      async fetchLatestBlock() {
+        return { time: 1_700_000_200 };
+      },
+    };
+    await expect(chainTime(fetcher)).resolves.toBe(1_700_000_200_000);
   });
 });
 
