@@ -1,7 +1,7 @@
 {
   "name": "cooplimit-off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard + contracts-library Settings bindings for cooplimit — importable as a library",
+  "description": "Off-chain CoopLimit treasury: smart wallet, caps, allow-lists, officers and pause",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
