@@ -1,6 +1,25 @@
 import type { AttackId } from "./parameters.js";
+import { remainingSpend, type PeriodState } from "./state.js";
 
-/** A refusal the CLI and the dashboard can show without reading a trace. */
+/** How an attack attempt ended. Only EXPECTED_VALIDATOR_REJECTION counts as protection. */
+export type AttackOutcome =
+  | "EXPECTED_VALIDATOR_REJECTION"
+  | "UNEXPECTED_VALIDATOR_REJECTION"
+  | "UNEXPECTED_ACCEPTANCE"
+  | "LOCAL_VALIDATION_ERROR"
+  | "INFRASTRUCTURE_ERROR"
+  | "PREREQUISITE_MISSING";
+
+export type AttackResult = {
+  id: AttackId;
+  outcome: AttackOutcome;
+  /** True only when the validator that should refuse this case did refuse it. */
+  refused: boolean;
+  validator: string;
+  reason: string;
+  detail: string;
+};
+
 export class CoopRefusal extends Error {
   readonly code: AttackId | "refused";
 
@@ -11,48 +30,173 @@ export class CoopRefusal extends Error {
   }
 }
 
-export function reviewPay(input: {
-  paused: boolean;
-  recipient: string;
-  allowed: string[];
-  signers: number;
-  threshold: number;
-  amount: bigint;
-  alreadySpent: bigint;
-  maxSpend: bigint;
-}): void {
-  if (input.paused) {
-    throw new CoopRefusal(
-      "attack_pay_while_paused",
-      "Paused: payouts are stopped. Two officers can resume them after the pause delay.",
-    );
-  }
-  if (input.signers < input.threshold) {
-    throw new CoopRefusal(
-      "attack_single_signature",
-      `Need ${input.threshold} officer signatures; this payment has ${input.signers}.`,
-    );
-  }
-  if (!input.allowed.includes(input.recipient)) {
-    throw new CoopRefusal(
-      "attack_unlisted_address",
-      "That address is not on the supplier allow-list.",
-    );
-  }
-  const left = input.maxSpend - input.alreadySpent;
-  if (input.amount > left) {
-    throw new CoopRefusal(
-      "attack_over_cap",
-      `Over the period cap: ${input.amount} lovelace requested and ${left < 0n ? 0n : left} lovelace remains.`,
-    );
-  }
-  if (input.amount <= 0n) {
-    throw new CoopRefusal("refused", "The payment amount must be greater than zero.");
+export class PrerequisiteMissing extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PrerequisiteMissing";
   }
 }
 
-/** Text of an evaluation failure, kept intact so the trace is visible. */
-export function evaluationText(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  return String(err);
+export type PayCheck = { id: string; label: string; pass: boolean; detail: string };
+
+export function payChecks(input: {
+  paused: boolean;
+  recipient: string;
+  allowed: string[];
+  signers: string[];
+  officers: string[];
+  threshold: number;
+  amount: bigint;
+  period: PeriodState;
+  nowMs: number;
+  intervalMs: number;
+  maxSpend: bigint;
+  fee: bigint;
+  maxFee: bigint;
+}): PayCheck[] {
+  const matched = input.signers.filter((hash) => input.officers.includes(hash));
+  const unique = new Set(matched).size;
+  const left = remainingSpend(input.period, input.nowMs, input.intervalMs, input.maxSpend);
+  const listed = input.allowed.includes(input.recipient);
+  return [
+    {
+      id: "supplier",
+      label: "Supplier allow-list",
+      pass: listed,
+      detail: listed ? "Recipient is listed." : "That address is not on the supplier allow-list.",
+    },
+    {
+      id: "threshold",
+      label: "Officer threshold",
+      pass: unique >= input.threshold,
+      detail:
+        unique >= input.threshold
+          ? `${unique} current officer${unique === 1 ? "" : "s"} will sign.`
+          : `Need ${input.threshold} current officer signatures; matched ${unique}.`,
+    },
+    {
+      id: "unpaused",
+      label: "Pause gate",
+      pass: !input.paused,
+      detail: input.paused
+        ? "Paused: payouts are stopped until resume is applied."
+        : "The treasury is not paused.",
+    },
+    {
+      id: "period",
+      label: "Period cap",
+      pass: input.amount > 0n && input.amount <= left,
+      detail:
+        input.amount <= 0n
+          ? "The payment amount must be a positive whole number of lovelace."
+          : input.amount <= left
+            ? `${left} lovelace remains in this period.`
+            : `Over the period cap: ${input.amount} lovelace requested and ${left} lovelace remains.`,
+    },
+    {
+      id: "fee",
+      label: "Fee cap",
+      pass: input.fee <= input.maxFee,
+      detail:
+        input.fee <= input.maxFee
+          ? `Fee ${input.fee} is within the ${input.maxFee} lovelace cap.`
+          : `Fee ${input.fee} is above the ${input.maxFee} lovelace cap.`,
+    },
+  ];
+}
+
+export function reviewPay(input: Parameters<typeof payChecks>[0]): void {
+  const failed = payChecks(input).find((check) => !check.pass);
+  if (!failed) return;
+  const code: AttackId | "refused" =
+    failed.id === "period"
+      ? "attack_over_cap"
+      : failed.id === "supplier"
+        ? "attack_unlisted_address"
+        : failed.id === "threshold"
+          ? "attack_single_signature"
+          : failed.id === "unpaused"
+            ? "attack_pay_while_paused"
+            : failed.id === "fee"
+              ? "attack_inflated_fee"
+              : "refused";
+  throw new CoopRefusal(code, failed.detail);
+}
+
+const EXPECTED_VALIDATOR: Record<AttackId, string> = {
+  attack_over_cap: "period",
+  attack_unlisted_address: "allow",
+  attack_single_signature: "wallet",
+  attack_inflated_fee: "fee",
+  attack_pay_while_paused: "pauseGate",
+  attack_apply_officers_before_delay: "settings",
+  attack_junk_token_deposit: "deposit",
+  attack_replay_past_period: "period",
+  attack_double_spend_period: "period",
+  attack_duplicate_allow_list: "allow",
+  attack_nftless_wallet_output: "wallet",
+  attack_period_boundary_cross: "period",
+};
+
+export function expectedValidator(id: AttackId): string {
+  return EXPECTED_VALIDATOR[id];
+}
+
+export function classifyAttackError(
+  id: AttackId,
+  err: unknown,
+  hashes: Record<string, string>,
+): AttackResult {
+  const title = id;
+  const detail = err instanceof Error ? err.message : String(err);
+  const text = `${detail} ${JSON.stringify(err)}`;
+  if (err instanceof PrerequisiteMissing || /brake is off|no pending|Propose one first|wait for the next period/i.test(detail)) {
+    return result(id, "PREREQUISITE_MISSING", title, detail, "");
+  }
+  if (
+    /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|fetch failed|network|socket|429|502|503|504|timed out|EAI_AGAIN/i.test(
+      text,
+    )
+  ) {
+    return result(id, "INFRASTRUCTURE_ERROR", title, detail, "");
+  }
+  const hash = /script:\s*([0-9a-f]{56})/i.exec(text)?.[1]?.toLowerCase();
+  const evaluation = /evaluation failed|script failure|Error evaluated|validator crashed/i.test(text);
+  if (evaluation || hash) {
+    const expectedKey = EXPECTED_VALIDATOR[id];
+    const expectedHash = hashes[expectedKey]?.toLowerCase();
+    if (hash && expectedHash && hash === expectedHash) {
+      return result(id, "EXPECTED_VALIDATOR_REJECTION", title, detail, expectedKey);
+    }
+    const matched = Object.entries(hashes).find(([, value]) => value.toLowerCase() === hash);
+    return result(
+      id,
+      "UNEXPECTED_VALIDATOR_REJECTION",
+      title,
+      detail,
+      matched?.[0] ?? "unknown",
+    );
+  }
+  return result(id, "LOCAL_VALIDATION_ERROR", title, detail, "");
+}
+
+function result(
+  id: AttackId,
+  outcome: AttackOutcome,
+  reason: string,
+  detail: string,
+  validator: string,
+): AttackResult {
+  return {
+    id,
+    outcome,
+    refused: outcome === "EXPECTED_VALIDATOR_REJECTION",
+    validator,
+    reason,
+    detail,
+  };
+}
+
+export function acceptedAttack(id: AttackId, detail: string): AttackResult {
+  return result(id, "UNEXPECTED_ACCEPTANCE", id, detail, "");
 }

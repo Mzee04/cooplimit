@@ -315,6 +315,8 @@ export async function deployTreasury(input: DeployInput): Promise<{ deployment: 
     allowListHash: scripts.allowHash,
     feeCapHash: scripts.feeHash,
     depositAllowHash: scripts.depositHash,
+    stage: "done",
+    txHashes,
   };
   return { deployment, txHashes };
 }

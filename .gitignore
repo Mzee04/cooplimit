@@ -18,6 +18,11 @@ off-chain/.env.local
 frontend/.env
 frontend/.env.local
 
+# Local devnet scratch
+.yaci-devnet.log
+yaci-cli.history
+devnet/logs/
+
 # Keys. Addresses and policy ids in deployments/ are public.
 *.skey
 *.vkey

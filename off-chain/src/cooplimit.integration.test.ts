@@ -16,6 +16,13 @@ for (const path of ["../.env", ".env.local", ".env"]) {
 const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
 const adminUrl = (process.env.YACI_ADMIN_URL ?? "http://localhost:10000").trim();
 const canRun = indexerUrl !== "" && bundledBlueprint !== null;
+const requireDevnet = (process.env.CARDANO_INIT_REQUIRE_DEVNET ?? "").trim() !== "";
+
+if (requireDevnet && !canRun) {
+  throw new Error(
+    "CARDANO_INIT_REQUIRE_DEVNET is set, but the Yaci devnet e2e cannot run. INDEXER_URL and a bundled blueprint are required.",
+  );
+}
 
 function wordsOf(brewed: string | string[]): string[] {
   return Array.isArray(brewed) ? brewed : String(brewed).split(" ");

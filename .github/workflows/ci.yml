@@ -13,7 +13,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: off-chain/package-lock.json
+          cache-dependency-path: |
+            off-chain/package-lock.json
+            frontend/package-lock.json
       - name: Install aiken and just
         run: |
           curl -fsSL -o /tmp/aiken.tar.gz https://github.com/aiken-lang/aiken/releases/download/v1.1.24/aiken-x86_64-unknown-linux-musl.tar.gz
@@ -22,9 +24,64 @@ jobs:
           curl -fsSL -o /tmp/just.tar.gz https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-x86_64-unknown-linux-musl.tar.gz
           tar -xzf /tmp/just.tar.gz -C /tmp just
           sudo install -m 755 /tmp/just /usr/local/bin/just
-          aiken --version
-          just --version
       - name: Build
         run: just build
       - name: Test
+        env:
+          CI: "true"
         run: just test
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            off-chain/package-lock.json
+            frontend/package-lock.json
+      - name: Install aiken and just
+        run: |
+          curl -fsSL -o /tmp/aiken.tar.gz https://github.com/aiken-lang/aiken/releases/download/v1.1.24/aiken-x86_64-unknown-linux-musl.tar.gz
+          tar -xzf /tmp/aiken.tar.gz -C /tmp
+          sudo install -m 755 /tmp/aiken-x86_64-unknown-linux-musl/aiken /usr/local/bin/aiken
+          curl -fsSL -o /tmp/just.tar.gz https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-x86_64-unknown-linux-musl.tar.gz
+          tar -xzf /tmp/just.tar.gz -C /tmp just
+          sudo install -m 755 /tmp/just /usr/local/bin/just
+      - name: Build contracts and the off-chain library
+        env:
+          CI: "true"
+        run: just build
+      - name: Typecheck and production build
+        working-directory: frontend
+        run: npm ci --no-fund --no-audit && npm run build
+
+  devnet-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: off-chain/package-lock.json
+      - name: Install aiken, just, and Yaci DevKit
+        run: |
+          curl -fsSL -o /tmp/aiken.tar.gz https://github.com/aiken-lang/aiken/releases/download/v1.1.24/aiken-x86_64-unknown-linux-musl.tar.gz
+          tar -xzf /tmp/aiken.tar.gz -C /tmp
+          sudo install -m 755 /tmp/aiken-x86_64-unknown-linux-musl/aiken /usr/local/bin/aiken
+          curl -fsSL -o /tmp/just.tar.gz https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-x86_64-unknown-linux-musl.tar.gz
+          tar -xzf /tmp/just.tar.gz -C /tmp just
+          sudo install -m 755 /tmp/just /usr/local/bin/just
+          npm install --prefix /tmp/yaci @bloxbean/yaci-devkit@0.12.0 --no-fund --no-audit
+          echo /tmp/yaci/node_modules/.bin >> "$GITHUB_PATH"
+      - name: Build
+        run: just build
+      - name: Mandatory devnet end-to-end test
+        env:
+          CI: "true"
+          CARDANO_INIT_REQUIRE_DEVNET: "1"
+        run: just -f devnet/Justfile test

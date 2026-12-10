@@ -1,5 +1,7 @@
+use aiken/builtin.{length_of_bytearray}
 use aiken/collection/list
 use cardano/address.{Credential}
+use cardano/assets
 use cardano/assets.{AssetName, PolicyId, has_nft_strict}
 use cardano/certificate.{Certificate, RegisterCredential}
 use cardano/transaction.{InlineDatum, Input, Output, Transaction}
@@ -37,7 +39,14 @@ validator officers_auth(pointer_policy: PolicyId) {
     expect InlineDatum(raw) = output.datum
     expect settings: SettingsDatum = raw
     expect config: wallet_types.WalletConfig = settings.current
-    checks.members_signed(
+    // A negative mint in an authorized transaction is a burn: wallet close,
+    // or destruction of a settings NFT. Close skips the spend caps, and
+    // burning Settings #1 bricks every later spend. Both are refused.
+    // Replacing a spender script is a separate UpdatePermissions path; this
+    // script cannot name those hashes without a script-hash cycle.
+    config_valid(config) && continuation_valid(self, settings_policy) && !negative_mint(
+      self,
+    ) && checks.members_signed(
       config.members,
       config.threshold,
       self.extra_signatories,
@@ -78,6 +87,59 @@ fn find_nft(self: Transaction, policy: PolicyId, name: AssetName) -> Output {
         }
       }
   }
+}
+
+/// 28-byte key hashes, no duplicates, and a threshold that can actually be met.
+/// More than 10 officers is rejected so a huge member list cannot be used to
+/// bloat the settings datum.
+fn config_valid(config: wallet_types.WalletConfig) -> Bool {
+  let n = list.length(config.members)
+  and {
+    n > 0,
+    n <= 10,
+    n == list.length(list.unique(config.members)),
+    config.threshold > 0,
+    config.threshold <= n,
+    list.all(config.members, fn(member) { length_of_bytearray(member) == 28 }),
+  }
+}
+
+/// When Settings #1 is spent, the value that will become current must also
+/// be a well-formed officer set. A propose writes that value in `next`; an
+/// apply writes it in `current`.
+fn continuation_valid(self: Transaction, settings_policy: PolicyId) -> Bool {
+  when
+    list.find(
+      self.outputs,
+      fn(output) { has_nft_strict(output.value, settings_policy, "settings") },
+    )
+  is {
+    None -> True
+    Some(output) -> {
+      expect InlineDatum(raw) = output.datum
+      expect settings: SettingsDatum = raw
+      when settings.next is {
+        Some(next) -> {
+          expect proposed: wallet_types.WalletConfig = next
+          config_valid(proposed)
+        }
+        None -> {
+          expect applied: wallet_types.WalletConfig = settings.current
+          config_valid(applied)
+        }
+      }
+    }
+  }
+}
+
+fn negative_mint(self: Transaction) -> Bool {
+  list.any(
+    assets.flatten(self.mint),
+    fn(triple) {
+      let (_, _, quantity) = triple
+      quantity < 0
+    },
+  )
 }
 
 fn find_in(inputs: List<Input>, policy: PolicyId, name: AssetName) -> Option<Output> {

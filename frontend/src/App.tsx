@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { BlockfrostProvider, KoiosProvider, MeshWallet } from "@meshsdk/core";
+import { BlockfrostProvider, deserializeAddress, KoiosProvider, MeshWallet } from "@meshsdk/core";
 import {
   ATTACKS,
   CoopLimit,
   PLACEHOLDER,
   isDeployed,
+  payChecks,
+  periodEnd,
+  selectSigners,
   type AttackId,
   type AttackResult,
   type CoopDeployment,
@@ -47,10 +50,11 @@ export function App() {
   const [payTo, setPayTo] = useState(deployment.suppliers[0] ?? "");
   const [payAda, setPayAda] = useState("100");
 
+  const [cip30, setCip30] = useState<{ signTx: (tx: string, partial?: boolean) => Promise<string>; getNetworkId: () => Promise<number> } | null>(null);
   const provider = useMemo(() => {
     if (blockfrost.trim()) return new BlockfrostProvider(blockfrost.trim());
     if (koios.trim()) return new KoiosProvider("preprod", koios.trim());
-    return null;
+    return new KoiosProvider("https://preprod.koios.rest/api/v1");
   }, [blockfrost, koios]);
 
   async function withCoop<T>(run: (coop: CoopLimit, wallets: MeshWallet[]) => Promise<T>): Promise<T> {
@@ -96,13 +100,20 @@ export function App() {
     setBusy(true);
     try {
       const hash = await withCoop(async (coop, wallets) => {
-        const signers = deployment.officers.slice(0, deployment.threshold);
-        const built = await coop.pay(payTo, BigInt(Math.round(Number(payAda) * 1_000_000)), signers);
-        await built.sign({ signers: wallets.slice(0, deployment.threshold) });
+        if (!/^\d+$/.test(payAda)) throw new Error("Enter a whole number of ADA.");
+        const viewNow = await coop.view();
+        const available = [];
+        for (const wallet of wallets) {
+          const { pubKeyHash } = deserializeAddress(await wallet.getChangeAddress());
+          if (pubKeyHash) available.push({ hash: pubKeyHash, wallet });
+        }
+        const chosen = selectSigners(viewNow.officers, viewNow.threshold, available);
+        const built = await coop.pay(payTo, BigInt(payAda) * 1_000_000n, chosen.map((item) => item.hash));
+        await built.sign({ signers: cip30 ? [...chosen.map((item) => item.wallet), cip30] : chosen.map((item) => item.wallet) });
         await built.submit();
         return built.txHash;
       });
-      setStatus(`Paid. ${hash}`);
+      setStatus(`Submitted ${hash}. It is not confirmed until the indexer shows it in a block.`);
       await load();
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err));
@@ -168,7 +179,7 @@ export function App() {
         <p className="eyebrow">Cooperative treasury · Cardano preprod</p>
         <h1>CoopLimit</h1>
         <p className="lede">
-          A traders&apos; treasury that cannot overspend. Two of three officers, a supplier list, a period cap, a fee cap, and a brake.
+          A traders&apos; treasury that prevents unauthorized and over-budget routine payouts. Two of three officers, a supplier list, a period cap, a fee cap, and a brake. Closing the wallet is refused.
         </p>
       </header>
 
@@ -182,10 +193,30 @@ export function App() {
           <input value={koios} onChange={(event) => setKoios(event.target.value)} placeholder="token" autoComplete="off" />
         </label>
         <label className="wide">
-          Officer mnemonics, one wallet per line (preprod only, kept in this tab)
+          Devnet or preprod throwaway mnemonics, one per line. Not for mainnet. A CIP-30 wallet is preferred when one is installed.
           <textarea value={mnemonics} onChange={(event) => setMnemonics(event.target.value)} rows={3} autoComplete="off" />
         </label>
         <button type="button" onClick={load} disabled={busy}>Load treasury</button>
+        <button
+          type="button"
+          onClick={async () => {
+            const cardano = (window as unknown as { cardano?: Record<string, { enable?: () => Promise<{ signTx: (tx: string, partial?: boolean) => Promise<string>; getNetworkId: () => Promise<number> }> }> }).cardano;
+            const entry = cardano && Object.values(cardano).find((item) => typeof item?.enable === "function");
+            if (!entry?.enable) {
+              setStatus("No CIP-30 wallet is installed. The read-only ledger still loads.");
+              return;
+            }
+            const api = await entry.enable();
+            if ((await api.getNetworkId()) === 1) {
+              setStatus("Mainnet wallets are refused.");
+              return;
+            }
+            setCip30(api);
+            setStatus("CIP-30 wallet enabled. It can co-sign a preprod or devnet transaction.");
+          }}
+        >
+          Connect CIP-30 wallet
+        </button>
         <p className="status">{status}</p>
       </section>
 
@@ -218,8 +249,8 @@ export function App() {
           </div>
           <p className="caption">
             {view
-              ? `${ada(used)} used this period · ${ada(view.remainingLovelace)} still allowed of ${ada(view.maxSpendLovelace)}`
-              : "The period bar fills once the treasury is loaded."}
+              ? `${ada(used)} used this period · ${ada(view.remainingLovelace)} still allowed of ${ada(view.maxSpendLovelace)} · ${Math.max(0, Math.ceil(((view.period.period > 0 ? view.period.period : periodEnd(view.asOf, deployment.periodIntervalMs)) - view.asOf) / 1000))} s until the period resets, measured from the chain tip`
+              : "The period bar fills once the treasury is loaded. No wallet is required to read it."}
           </p>
           <Identity deployment={deployment} />
         </section>
@@ -235,6 +266,27 @@ export function App() {
             Amount (ADA)
             <input value={payAda} onChange={(event) => setPayAda(event.target.value)} />
           </label>
+          {view && /^\d+$/.test(payAda) && (
+            <ul className="checks">
+              {payChecks({
+                paused: view.paused,
+                recipient: payTo,
+                allowed: [...view.suppliers, ...deployment.officerAddresses],
+                signers: view.officers.slice(0, view.threshold),
+                officers: view.officers,
+                threshold: view.threshold,
+                amount: BigInt(payAda) * 1_000_000n,
+                period: view.period,
+                nowMs: view.asOf,
+                intervalMs: deployment.periodIntervalMs,
+                maxSpend: view.maxSpendLovelace,
+                fee: 0n,
+                maxFee: BigInt(deployment.maxFeeLovelace || "0"),
+              }).map((check) => (
+                <li key={check.id}>{check.pass ? "Pass" : "Fail"} — {check.label}: {check.detail}</li>
+              ))}
+            </ul>
+          )}
           <button type="button" onClick={submitPay} disabled={busy}>Pay supplier</button>
           <p>The button builds the real spend. A cap, an unlisted address, a missing signature, a high fee, or an active pause comes back as a refusal.</p>
         </section>
@@ -250,7 +302,14 @@ export function App() {
                 <button key={attack.id} type="button" onClick={() => runAttack(attack.id)} disabled={busy}>
                   <strong>{attack.title}</strong>
                   <span>{attack.aiken}</span>
-                  {result && <em>{result.refused ? "Refused" : "Not refused"} — {result.detail.slice(0, 180)}</em>}
+                  {result && (
+                    <em>
+                      {result.outcome}
+                      {result.validator ? ` · ${result.validator}` : ""}
+                      {" — "}
+                      {result.detail.slice(0, 220)}
+                    </em>
+                  )}
                 </button>
               );
             })}
@@ -283,7 +342,10 @@ export function App() {
             ))}
             {(view?.suppliers ?? deployment.suppliers).length === 0 && <li>No supplier addresses yet.</li>}
           </ul>
-          <p>Changing either list is a delayed transaction. Use <code>just -f off-chain/Justfile propose-officers</code> and <code>set-suppliers</code>.</p>
+          <p>
+            Officer changes wait out the longer settings delay. Supplier changes apply in the same transaction:
+            the allow-list is a script parameter. Use <code>propose-officers</code> and, after it applies, <code>set-suppliers</code> so new officer addresses can receive change.
+          </p>
         </section>
       )}
     </div>

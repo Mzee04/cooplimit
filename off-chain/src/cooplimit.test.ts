@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { bundledBlueprint } from "./blueprint.generated.js";
 import { ATTACKS, ATTACK_IDS, MAX_FEE_LOVELACE, MAX_SPEND_LOVELACE, THRESHOLD } from "./parameters.js";
-import { CoopRefusal, reviewPay } from "./review.js";
+import { classifyAttackError, CoopRefusal, payChecks, reviewPay } from "./review.js";
 import { deriveScripts } from "./scripts.js";
 import {
   decodePaused,
@@ -24,6 +24,29 @@ const SEED = {
 };
 
 describe("period accounting", () => {
+  it("keeps a random spend inside one period and under the cap", () => {
+    for (let i = 0; i < 40; i += 1) {
+      const interval = 1 + (i * 97) % 5_000;
+      const time = (i * 1_009) % 50_000;
+      const spent = BigInt((i * 13) % 4_000);
+      const end = periodEnd(time, interval);
+      expect(end).toBeGreaterThan(time);
+      expect(end % interval).toBe(0);
+      const step = transitionPeriod({
+        current: { period: 0, accSpend: 0n },
+        validFrom: time,
+        validUntil: time,
+        spent,
+        intervalMs: interval,
+        maxSpend: 5_000n,
+      });
+      if (step.ok) {
+        expect(step.next.accSpend <= 5_000n).toBe(true);
+        expect(step.next.period).toBe(end);
+      }
+    }
+  });
+
   it("anchors a period on a fixed grid", () => {
     expect(periodEnd(1_000, 1_000)).toBe(2_000);
     expect(periodEnd(2_000, 1_000)).toBe(3_000);
@@ -103,11 +126,16 @@ describe("payment review", () => {
     paused: false,
     recipient: "addr_supplier",
     allowed: ["addr_supplier", "addr_officer"],
-    signers: 2,
+    signers: ["aa", "bb"],
+    officers: ["aa", "bb", "cc"],
     threshold: 2,
     amount: 10n,
-    alreadySpent: 0n,
+    period: { period: 2_000, accSpend: 0n },
+    nowMs: 1_500,
+    intervalMs: 1_000,
     maxSpend: 500n,
+    fee: 1n,
+    maxFee: 5n,
   };
 
   it("accepts a payment inside the rules", () => {
@@ -120,7 +148,7 @@ describe("payment review", () => {
   });
 
   it("refuses a single signature", () => {
-    expect(() => reviewPay({ ...base, signers: 1 })).toThrow(/2 officer signatures/);
+    expect(() => reviewPay({ ...base, signers: ["aa"] })).toThrow(/2 current officer/);
   });
 
   it("refuses an address that is not listed", () => {
@@ -128,13 +156,66 @@ describe("payment review", () => {
   });
 
   it("refuses a spend over the cap", () => {
-    expect(() => reviewPay({ ...base, amount: 600n, alreadySpent: 0n, maxSpend: 500n })).toThrow(/period cap/);
+    expect(() => reviewPay({ ...base, amount: 600n })).toThrow(/period cap/);
+  });
+
+  it("gives a new period its full allowance", () => {
+    expect(() =>
+      reviewPay({
+        ...base,
+        amount: 400n,
+        period: { period: 2_000, accSpend: 450n },
+        nowMs: 2_100,
+      }),
+    ).not.toThrow();
+  });
+
+  it("rejects the second spend once the period is exhausted", () => {
+    const checks = payChecks({
+      ...base,
+      amount: 200n,
+      period: { period: 2_000, accSpend: 400n },
+      nowMs: 1_500,
+    });
+    expect(checks.find((check) => check.id === "period")?.pass).toBe(false);
   });
 
   it("does not treat a duplicated supplier as a new address", () => {
     expect(() =>
       reviewPay({ ...base, allowed: ["addr_supplier", "addr_supplier"], recipient: "addr_stranger" }),
     ).toThrow(/allow-list/);
+  });
+});
+
+describe("attack classification", () => {
+  const hashes = { allow: "ab".repeat(28), period: "cd".repeat(28), wallet: "ef".repeat(28) };
+
+  it("counts only the expected script as protection", () => {
+    const expected = classifyAttackError(
+      "attack_unlisted_address",
+      new Error(`script evaluation failed\nscript: ${hashes.allow}`),
+      hashes,
+    );
+    expect(expected.outcome).toBe("EXPECTED_VALIDATOR_REJECTION");
+    expect(expected.refused).toBe(true);
+    expect(expected.validator).toBe("allow");
+    const other = classifyAttackError(
+      "attack_unlisted_address",
+      new Error(`script evaluation failed\nscript: ${hashes.period}`),
+      hashes,
+    );
+    expect(other.outcome).toBe("UNEXPECTED_VALIDATOR_REJECTION");
+    expect(other.refused).toBe(false);
+  });
+
+  it("does not treat a network failure as a successful refusal", () => {
+    const result = classifyAttackError(
+      "attack_over_cap",
+      new Error("fetch failed: ECONNREFUSED"),
+      hashes,
+    );
+    expect(result.outcome).toBe("INFRASTRUCTURE_ERROR");
+    expect(result.refused).toBe(false);
   });
 });
 

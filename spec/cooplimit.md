@@ -1,6 +1,7 @@
 # CoopLimit
 
-A cooperative treasury that cannot overspend. Ada is locked in one smart-wallet
+A cooperative treasury that prevents unauthorized and over-budget routine
+payouts. Ada is locked in one smart-wallet
 UTxO. A payout needs two of three officers, an approved recipient, room under
 the period cap, and a fee under the fee cap. Any two officers can pause
 payouts. Changing the officers or the supplier list is public before it takes
@@ -151,14 +152,21 @@ set.
 ### Change suppliers
 
 `UpdatePermissions` swaps the allow-list script for a new one parameterised by
-the new addresses. Two officers sign. The period-limit state is preserved.
-Officer addresses stay on the list so fee change still validates.
+the new addresses. Two current officers sign, and the change applies in that
+same transaction. There is no settings delay: the allowed addresses are
+parameters of the script, and Settings #1's datum has to stay a `WalletConfig`
+so the wallet can read it. The period-limit state is preserved. Officer
+addresses stay on the list so their change outputs still validate. After an
+officer rotation, run this again with the new officers' addresses. Until
+then, a payment to a former officer's address is still allowed.
 
 ### Close
 
-`officers_auth` can close the wallet and burn the NFT. Close does not run the
-spender scripts and can send the remaining ada anywhere. Two officers can do
-this. One cannot. It is irreversible.
+`officers_auth` rejects any transaction that burns a token. That includes
+wallet close and burning Settings #1. Close would skip the spenders, so it is
+not available. The pointer UTxO is locked by `pointer_lock`, which has no
+successful spend. Recovery from a lost officer majority is a new deployment,
+not a burn of these NFTs.
 
 ## Invariants
 
@@ -176,11 +184,13 @@ this. One cannot. It is irreversible.
 ## Limits
 
 This is not an audit. Contracts Library is pre-release. Two colluding officers
-can, after the public delay, replace the other officer, rewrite the supplier
-list, raise the cap by swapping the period script, or close the wallet and
-take the funds. The design stops one officer and one stolen key. It does not
-stop a majority of the officers. Members see officer and supplier changes on
-chain during the delay; objecting is a social step, not a veto script.
+can replace one spender script immediately, which can remove the fee cap or
+the pause gate, and they can rewrite the supplier list in the same
+transaction. They cannot close the wallet or burn Settings #1: `officers_auth`
+rejects a negative mint. Officer replacement still waits out the longer
+settings delay. Pause and resume share the shorter delay, because they are
+one settings instance. The design stops one officer and one stolen key. It
+does not stop two officers from editing the spender set.
 
 The allow-list includes the officers' own addresses, because their change
 output would otherwise be an unlisted recipient. A payment to an officer

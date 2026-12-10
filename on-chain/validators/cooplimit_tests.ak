@@ -196,7 +196,7 @@ test officers_reject_threshold_above_unique_members() fail {
   )
 }
 
-test officers_duplicate_members_still_need_two_people() {
+test officers_reject_duplicate_members() fail {
   withdraw_auth(
     auth_tx(
       [],
@@ -205,6 +205,36 @@ test officers_duplicate_members_still_need_two_people() {
       [k1, k2],
     ),
   )
+}
+
+test officers_reject_a_short_key() fail {
+  withdraw_auth(
+    auth_tx(
+      [],
+      [pointer_ref(), settings_input(settings_datum([#"aa"], 1), 1)],
+      [],
+      [#"aa"],
+    ),
+  )
+}
+
+test officers_reject_a_burn() fail {
+  let tx =
+    auth_tx([], [pointer_ref(), settings_input(live_config(), 1)], [], [k1, k2])
+  withdraw_auth(
+    Transaction {
+      ..tx,
+      mint: assets.from_asset(settings_policy, settings_token, -1),
+    },
+  )
+}
+
+test officers_accept_each_pair() {
+  let tx =
+    auth_tx([], [pointer_ref(), settings_input(live_config(), 1)], [], [])
+  withdraw_auth(Transaction { ..tx, extra_signatories: [k1, k2] }) && withdraw_auth(
+    Transaction { ..tx, extra_signatories: [k1, k3] },
+  ) && withdraw_auth(Transaction { ..tx, extra_signatories: [k2, k3] })
 }
 
 test officers_prefer_the_spent_input_over_a_forged_output() {
