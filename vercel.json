@@ -2,5 +2,11 @@
   "framework": null,
   "installCommand": "npm ci --prefix off-chain --no-fund --no-audit && npm ci --prefix frontend --no-fund --no-audit",
   "buildCommand": "bash scripts/vercel-build.sh",
-  "outputDirectory": "frontend/dist"
+  "outputDirectory": "frontend/dist",
+  "rewrites": [
+    {
+      "source": "/koios/:path*",
+      "destination": "https://preprod.koios.rest/api/v1/:path*"
+    }
+  ]
 }

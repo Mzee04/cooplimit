@@ -12,7 +12,8 @@ const polyfill = (name: string) => path.resolve(root, "node_modules", name);
 // wallet is created in the page.
 export default defineConfig({
   plugins: [react()],
-  server: { host: "0.0.0.0", port: 5173 },
+  server: { host: "0.0.0.0", port: 5173, proxy: { "/koios": { target: "https://preprod.koios.rest", changeOrigin: true, rewrite: (path: string) => path.replace(/^\/koios/, "/api/v1") } } },
+  preview: { host: "0.0.0.0", port: 5173, proxy: { "/koios": { target: "https://preprod.koios.rest", changeOrigin: true, rewrite: (path: string) => path.replace(/^\/koios/, "/api/v1") } } },
   define: { global: "globalThis" },
   resolve: {
     alias: {

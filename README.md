@@ -25,8 +25,12 @@ for this build; none is invented here.
 
 The treasury below is the deployment in `deployments/preprod.json`. Reads use
 public Koios. Attacks in the table are evaluations: they are not submitted,
-so they have no transaction id. The outcome cells are empty until the next
-run fills them.
+so they have no transaction id.
+
+Hosted dashboard (public, no wallet, no API key):
+https://cooplimit-allahumuhyy767-3163s-projects.vercel.app . The host forwards
+`/koios/*` to public preprod Koios, because Koios sends no CORS header on real
+responses and a browser cannot call it directly.
 
 Two officers still can swap a stateless spender script, including the fee cap
 or the pause gate, because those hashes cannot be fixed inside `officers_auth`
@@ -59,15 +63,18 @@ Deploy transactions, in order:
 The treasury moved from 210 tADA to 160 tADA. 450 of the 500 tADA period cap
 was still left. The fee was 1.034021 tADA.
 
+Run on 10 Dec 2026 at about 22:00 WAT against the live preprod deployment
+(`npx tsx src/cli.ts attack <id>`). Each attack was evaluated, not submitted.
+
 | Attack | Outcome |
 | --- | --- |
-| Over the period cap | |
-| Unlisted address | |
-| Single signature | |
+| Over the period cap | Refused by the app guard before a transaction was built: "Over the period cap: 500000001 lovelace would be spent and 500000000 lovelace remains." The on-chain check is the Aiken test `attack_over_cap`. |
+| Unlisted address | Refused on chain: `withdrawal: script evaluation failed: Reward[1] failed: Error evaluated`, script `813f73040e6a447075650379a1600c02e72d642665993e48e351391c` (the `allow_list`). |
+| Single signature | Refused on chain: `spend: script evaluation failed: Spend[0] failed: Error evaluated`, script `7b95c2a1ddecbb758f0d68de6eae8047b2364093ef8b8f8cb60dbd4a` (the wallet validator). |
 
 ## Two minutes, for a judge
 
-1. Open HOSTED_URL. The page is preprod, public Koios, and the deployment
+1. Open https://cooplimit-allahumuhyy767-3163s-projects.vercel.app. The page is preprod, public Koios, and the deployment
    record bundled at build. No wallet and no API key.
 2. Read the ledger: balance, period cap used and left, 2-of-3 officers,
    suppliers, and whether payouts are paused.
