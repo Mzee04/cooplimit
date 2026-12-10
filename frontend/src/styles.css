@@ -151,3 +151,9 @@ details label { margin-top: 12px; }
   nav button, .row button, .cta { width: 100%; }
   .recorded { font-size: 13px; }
 }
+
+/* Long hashes and addresses must wrap inside the page, not widen it. */
+.panel, .keys { grid-template-columns: minmax(0, 1fr); }
+.panel > *, .keys > * { min-width: 0; }
+.panel li, .panel code, .panel td, .panel p, .panel dd { overflow-wrap: anywhere; }
+html, body { max-width: 100%; overflow-x: hidden; }
