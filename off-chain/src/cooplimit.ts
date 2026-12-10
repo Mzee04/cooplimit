@@ -128,9 +128,64 @@ function trustInlineDatum(utxo: UTxO): UTxO {
   return { ...utxo, output: { ...utxo.output, dataHash: undefined } };
 }
 
+/** POSIX seconds from Blockfrost `blocks/latest` and from Yaci Store. */
+function timeFromLatestBlock(body: unknown): number | undefined {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return undefined;
+  return posixSeconds((body as { time?: unknown }).time);
+}
+
+/**
+ * POSIX seconds from Koios `GET /tip`.
+ * The row carries `block_time` (seconds) and `abs_slot`. Slot alone is not a clock.
+ */
+function timeFromKoiosTip(body: unknown): number | undefined {
+  const row = Array.isArray(body) ? body[0] : body;
+  if (!row || typeof row !== "object") return undefined;
+  const tip = row as { block_time?: unknown; abs_slot?: unknown };
+  if (tip.abs_slot === undefined && tip.block_time === undefined) return undefined;
+  return posixSeconds(tip.block_time);
+}
+
+function posixSeconds(value: unknown): number | undefined {
+  const seconds = typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value) ? Number(value) : Number.NaN;
+  if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+  return seconds * 1000;
+}
+
+async function readChainClock(
+  fetcher: IFetcher,
+  path: string,
+  read: (body: unknown) => number | undefined,
+): Promise<number | undefined> {
+  try {
+    return read(await fetcher.get(path));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Chain time in milliseconds.
+ *
+ * Blockfrost and Yaci Store expose `GET blocks/latest` (`time`, POSIX seconds).
+ * Koios has no such route (404) and exposes `GET /tip` (`block_time`, `abs_slot`).
+ * Each route is tried, then Mesh `fetchLatestBlock` when the provider has it.
+ */
 export async function chainTime(fetcher: IFetcher): Promise<number> {
-  const block = await fetcher.get("blocks/latest");
-  return Number(block.time) * 1000;
+  const fromLatest = await readChainClock(fetcher, "blocks/latest", timeFromLatestBlock);
+  if (fromLatest !== undefined) return fromLatest;
+  const fromTip = await readChainClock(fetcher, "tip", timeFromKoiosTip);
+  if (fromTip !== undefined) return fromTip;
+  if (typeof fetcher.fetchLatestBlock === "function") {
+    try {
+      const block = await fetcher.fetchLatestBlock();
+      const fromMesh = posixSeconds(block?.time);
+      if (fromMesh !== undefined) return fromMesh;
+    } catch {
+      // Both raw routes failed and this provider could not answer either.
+    }
+  }
+  throw new Error("The provider did not return the latest block time.");
 }
 
 function authorizerFor(scripts: DerivedScripts): ScriptAuthorizer {

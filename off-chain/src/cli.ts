@@ -4,7 +4,7 @@ import { ATTACKS, type AttackId } from "./parameters.js";
 import { CoopLimit, chainTime, paymentKeyHash, selectSigners } from "./cooplimit.js";
 import { deployTreasury } from "./deploy.js";
 import { isDeployed } from "./deployment.js";
-import { CoopRefusal } from "./review.js";
+import { attackHeadline, CoopRefusal } from "./review.js";
 import {
   createProvider,
   createWallet,
@@ -211,7 +211,7 @@ async function attack(id: string): Promise<void> {
   if (!known) throw new Error(`Unknown attack. Use one of: ${ATTACKS.map((item) => item.id).join(", ")}`);
   const { coop } = await connect();
   const result = await coop.attack(id as AttackId);
-  console.log(result.refused ? `Refused: ${result.reason}` : `Not refused: ${result.reason}`);
+  console.log(attackHeadline(result));
   console.log(result.detail);
   if (!result.refused) process.exitCode = 1;
 }

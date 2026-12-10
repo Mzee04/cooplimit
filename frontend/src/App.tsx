@@ -4,6 +4,7 @@ import {
   ATTACKS,
   CoopLimit,
   PLACEHOLDER,
+  attackHeadline,
   isDeployed,
   payChecks,
   periodEnd,
@@ -127,7 +128,7 @@ export function App() {
     try {
       const result = await withCoop((coop) => coop.attack(id));
       setAttacks((current) => [result, ...current.filter((item) => item.id !== id)]);
-      setStatus(result.refused ? `Refused: ${result.reason}` : result.reason);
+      setStatus(`${attackHeadline(result)}. ${result.detail}`);
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err));
     } finally {
@@ -304,7 +305,7 @@ export function App() {
                   <span>{attack.aiken}</span>
                   {result && (
                     <em>
-                      {result.outcome}
+                      {attackHeadline(result)}
                       {result.validator ? ` · ${result.validator}` : ""}
                       {" — "}
                       {result.detail.slice(0, 220)}
