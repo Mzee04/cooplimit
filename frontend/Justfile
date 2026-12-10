@@ -1,0 +1,16 @@
+# CoopLimit dashboard. `just frontend` from the repository root builds the
+# contracts and starts this server.
+
+_install:
+    @if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then npm install --no-fund --no-audit --loglevel=error; fi
+
+dev: _install
+    @mkdir -p public
+    @cp -f ../deployments/preprod.json public/preprod.json
+    npm run dev
+
+build: _install
+    npm run build
+
+clean:
+    @rm -rf node_modules dist

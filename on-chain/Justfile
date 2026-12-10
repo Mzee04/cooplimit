@@ -1,12 +1,10 @@
 # On-chain component (Aiken + contracts-library, beta)
 # Part of cooplimit
 #
-# The Settings validator the gift card reads is not built here: it ships
-# precompiled in @contracts-library/meshjs. Deploy and update it from the
-# off-chain component (from the project root):
-#   just -f off-chain/Justfile settings-init
-#   just -f off-chain/Justfile pause
-#   just -f off-chain/Justfile unpause
+# Contracts Library validators (smart wallet, settings, fee cap, period limit,
+# allow-lists) are not built here. They ship precompiled in
+# @contracts-library/meshjs. This package builds the CoopLimit validators:
+# config_pointer, pointer_lock, officers_auth and pause_gate.
 
 build:
     @aiken build

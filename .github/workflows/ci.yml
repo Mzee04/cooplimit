@@ -1,0 +1,30 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: off-chain/package-lock.json
+      - name: Install aiken and just
+        run: |
+          curl -fsSL -o /tmp/aiken.tar.gz https://github.com/aiken-lang/aiken/releases/download/v1.1.24/aiken-x86_64-unknown-linux-musl.tar.gz
+          tar -xzf /tmp/aiken.tar.gz -C /tmp
+          sudo install -m 755 /tmp/aiken-x86_64-unknown-linux-musl/aiken /usr/local/bin/aiken
+          curl -fsSL -o /tmp/just.tar.gz https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-x86_64-unknown-linux-musl.tar.gz
+          tar -xzf /tmp/just.tar.gz -C /tmp just
+          sudo install -m 755 /tmp/just /usr/local/bin/just
+          aiken --version
+          just --version
+      - name: Build
+        run: just build
+      - name: Test
+        run: just test

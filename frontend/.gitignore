@@ -1,0 +1,9 @@
+node_modules/
+dist/
+public/preprod.json
+.env
+.env.local
+
+# Local devnet scratch
+logs/
+yaci-cli.history

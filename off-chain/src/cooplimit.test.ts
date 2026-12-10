@@ -1,0 +1,236 @@
+import { deserializeDatum, MeshWallet, serializeData } from "@meshsdk/core";
+import { settingsDatumToData, walletConfigToData } from "@contracts-library/meshjs";
+import { describe, expect, it } from "vitest";
+
+import { bundledBlueprint } from "./blueprint.generated.js";
+import { ATTACKS, ATTACK_IDS, MAX_FEE_LOVELACE, MAX_SPEND_LOVELACE, THRESHOLD } from "./parameters.js";
+import { CoopRefusal, reviewPay } from "./review.js";
+import { deriveScripts } from "./scripts.js";
+import {
+  decodePaused,
+  decodeWalletConfig,
+  decodeWalletDatum,
+  periodEnd,
+  protocolSettingsData,
+  remainingSpend,
+  transitionPeriod,
+  walletDatumCbor,
+  initialWalletDatum,
+} from "./state.js";
+
+const SEED = {
+  txHash: "0000000000000000000000000000000000000000000000000000000000000000",
+  outputIndex: 0,
+};
+
+describe("period accounting", () => {
+  it("anchors a period on a fixed grid", () => {
+    expect(periodEnd(1_000, 1_000)).toBe(2_000);
+    expect(periodEnd(2_000, 1_000)).toBe(3_000);
+    expect(periodEnd(0, 600_000)).toBe(600_000);
+  });
+
+  it("accumulates a spend inside the current period", () => {
+    const step = transitionPeriod({
+      current: { period: 2_000, accSpend: 100n },
+      validFrom: 1_500,
+      validUntil: 1_900,
+      spent: 50n,
+      intervalMs: 1_000,
+      maxSpend: 500n,
+    });
+    expect(step).toEqual({ ok: true, next: { period: 2_000, accSpend: 150n } });
+  });
+
+  it("rolls the accumulator into a later period", () => {
+    const step = transitionPeriod({
+      current: { period: 2_000, accSpend: 400n },
+      validFrom: 2_100,
+      validUntil: 2_400,
+      spent: 20n,
+      intervalMs: 1_000,
+      maxSpend: 500n,
+    });
+    expect(step).toEqual({ ok: true, next: { period: 3_000, accSpend: 20n } });
+  });
+
+  it("refuses a spend over the remaining cap", () => {
+    const step = transitionPeriod({
+      current: { period: 2_000, accSpend: 400n },
+      validFrom: 1_500,
+      validUntil: 1_900,
+      spent: 200n,
+      intervalMs: 1_000,
+      maxSpend: 500n,
+    });
+    expect(step.ok).toBe(false);
+  });
+
+  it("refuses a backdated period", () => {
+    const step = transitionPeriod({
+      current: { period: 3_000, accSpend: 10n },
+      validFrom: 1_100,
+      validUntil: 1_400,
+      spent: 10n,
+      intervalMs: 1_000,
+      maxSpend: 500n,
+    });
+    expect(step.ok).toBe(false);
+    if (!step.ok) expect(step.reason).toMatch(/already been closed/);
+  });
+
+  it("refuses a validity range that crosses the boundary", () => {
+    const step = transitionPeriod({
+      current: { period: 2_000, accSpend: 0n },
+      validFrom: 1_900,
+      validUntil: 2_100,
+      spent: 10n,
+      intervalMs: 1_000,
+      maxSpend: 500n,
+    });
+    expect(step.ok).toBe(false);
+    if (!step.ok) expect(step.reason).toMatch(/two budgets/);
+  });
+
+  it("reports the ada still available in the open period", () => {
+    expect(remainingSpend({ period: 2_000, accSpend: 100n }, 1_500, 1_000, 500n)).toBe(400n);
+    expect(remainingSpend({ period: 2_000, accSpend: 100n }, 2_100, 1_000, 500n)).toBe(500n);
+  });
+});
+
+describe("payment review", () => {
+  const base = {
+    paused: false,
+    recipient: "addr_supplier",
+    allowed: ["addr_supplier", "addr_officer"],
+    signers: 2,
+    threshold: 2,
+    amount: 10n,
+    alreadySpent: 0n,
+    maxSpend: 500n,
+  };
+
+  it("accepts a payment inside the rules", () => {
+    expect(() => reviewPay(base)).not.toThrow();
+  });
+
+  it("refuses a paused treasury", () => {
+    expect(() => reviewPay({ ...base, paused: true })).toThrow(CoopRefusal);
+    expect(() => reviewPay({ ...base, paused: true })).toThrow(/Paused/);
+  });
+
+  it("refuses a single signature", () => {
+    expect(() => reviewPay({ ...base, signers: 1 })).toThrow(/2 officer signatures/);
+  });
+
+  it("refuses an address that is not listed", () => {
+    expect(() => reviewPay({ ...base, recipient: "addr_stranger" })).toThrow(/allow-list/);
+  });
+
+  it("refuses a spend over the cap", () => {
+    expect(() => reviewPay({ ...base, amount: 600n, alreadySpent: 0n, maxSpend: 500n })).toThrow(/period cap/);
+  });
+
+  it("does not treat a duplicated supplier as a new address", () => {
+    expect(() =>
+      reviewPay({ ...base, allowed: ["addr_supplier", "addr_supplier"], recipient: "addr_stranger" }),
+    ).toThrow(/allow-list/);
+  });
+});
+
+describe("attack catalogue", () => {
+  it("lists the twelve on-chain cases", () => {
+    expect(ATTACKS).toHaveLength(12);
+    expect(ATTACKS.map((attack) => attack.id)).toEqual([...ATTACK_IDS]);
+    expect(new Set(ATTACKS.map((attack) => attack.aiken)).size).toBe(12);
+  });
+
+  it("uses a 2-of-3 threshold and positive caps", () => {
+    expect(THRESHOLD).toBe(2);
+    expect(MAX_SPEND_LOVELACE).toBe(500_000_000n);
+    expect(MAX_FEE_LOVELACE > 0n).toBe(true);
+  });
+});
+
+describe("datums", () => {
+  it("round-trips WalletConfig", () => {
+    const config = {
+      members: ["11".repeat(28), "22".repeat(28), "33".repeat(28)],
+      threshold: 2,
+    };
+    const cbor = serializeData(
+      settingsDatumToData({ current: walletConfigToData(config), next: null, nextApply: null }),
+      "Mesh",
+    );
+    const json = deserializeDatum<{ fields: Parameters<typeof decodeWalletConfig>[0][] }>(cbor);
+    expect(decodeWalletConfig(json.fields[0])).toEqual(config);
+  });
+
+  it("round-trips the pause flag", () => {
+    for (const paused of [true, false]) {
+      const cbor = serializeData(
+        settingsDatumToData({ current: protocolSettingsData(paused), next: null, nextApply: null }),
+        "Mesh",
+      );
+      const json = deserializeDatum<{ fields: Parameters<typeof decodePaused>[0][] }>(cbor);
+      expect(decodePaused(json.fields[0])).toBe(paused);
+    }
+  });
+
+  it("round-trips the wallet datum marker and period state", () => {
+    const datum = initialWalletDatum({
+      period: "11".repeat(28),
+      allow: "22".repeat(28),
+      fee: "33".repeat(28),
+      pause: "44".repeat(28),
+      deposit: "55".repeat(28),
+    });
+    const decoded = decodeWalletDatum(walletDatumCbor(datum));
+    expect(decoded.spenders.map((entry) => entry.scriptHash)).toEqual([
+      "11".repeat(28),
+      "22".repeat(28),
+      "33".repeat(28),
+      "44".repeat(28),
+    ]);
+    expect(decoded.depositors).toHaveLength(1);
+  });
+});
+
+describe("script derivation", () => {
+  const bundled = bundledBlueprint !== null;
+
+  it.runIf(bundled)("derives a pointer policy that does not depend on the officer delay", async () => {
+    const base = await sample(0);
+    const first = deriveScripts(bundledBlueprint!, base);
+    const second = deriveScripts(bundledBlueprint!, { ...base, officerDelayMs: 999 });
+    expect(first.pointerPolicyId).toMatch(/^[0-9a-f]{56}$/);
+    expect(second.pointerPolicyId).toBe(first.pointerPolicyId);
+    expect(second.settingsPolicyId).not.toBe(first.settingsPolicyId);
+    expect(first.officersHash).toMatch(/^[0-9a-f]{56}$/);
+    expect(first.pauseGateHash).toMatch(/^[0-9a-f]{56}$/);
+  });
+
+  it.runIf(bundled)("changes the wallet when the seed changes", async () => {
+    const first = deriveScripts(bundledBlueprint!, await sample(0));
+    const second = deriveScripts(bundledBlueprint!, await sample(1));
+    expect(second.walletPolicyId).not.toBe(first.walletPolicyId);
+    expect(first.walletAddress.startsWith("addr_test")).toBe(true);
+  });
+});
+
+async function sample(index: number) {
+  const brewed = MeshWallet.brew();
+  const words = Array.isArray(brewed) ? brewed : String(brewed).split(" ");
+  const wallet = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words } });
+  await wallet.init();
+  const address = await wallet.getChangeAddress();
+  return {
+    pointerSeed: { ...SEED, outputIndex: index },
+    settingsSeed: { ...SEED, outputIndex: index + 1 },
+    pauseSeed: { ...SEED, outputIndex: index + 2 },
+    walletSeed: { ...SEED, outputIndex: index + 3 },
+    officers: ["11".repeat(28), "22".repeat(28), "33".repeat(28)],
+    officerAddresses: [address],
+    suppliers: [address],
+  };
+}
