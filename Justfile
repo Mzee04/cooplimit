@@ -33,6 +33,20 @@ test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
+# Read-only dashboard, pay, attack panel, pause and the officer view.
+# Builds the blueprint and the off-chain library, then starts the dev server.
+frontend:
+    @just build-on-chain
+    @just -f off-chain/Justfile build
+    @just -f frontend/Justfile dev
+
+# Idempotent preprod deployment. Writes deployments/preprod.json.
+# Needs a funded wallet and officer mnemonics in off-chain/.env.local.
+deploy-preprod:
+    @just build-on-chain
+    @just -f off-chain/Justfile build
+    @just -f off-chain/Justfile deploy
+
 # --- Aggregate tasks ---
 build: build-on-chain build-off-chain
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
