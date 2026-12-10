@@ -116,6 +116,13 @@ article strong { font-family: Fraunces, Georgia, serif; font-size: 28px; font-we
 
 a { color: #1f4d32; }
 
+.evidence { margin: 0; padding-left: 18px; }
+.evidence a, .ids a { overflow-wrap: anywhere; }
+.recorded { width: 100%; border-collapse: collapse; }
+.recorded th, .recorded td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #d9cbb0; }
+details summary { cursor: pointer; font-weight: 600; }
+details label { margin-top: 12px; }
+
 @media (max-width: 700px) {
   .figures { grid-template-columns: 1fr; }
 }

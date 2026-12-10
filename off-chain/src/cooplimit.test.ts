@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { bundledBlueprint } from "./blueprint.generated.js";
 import { ATTACKS, ATTACK_IDS, MAX_FEE_LOVELACE, MAX_SPEND_LOVELACE, THRESHOLD } from "./parameters.js";
-import { acceptedAttack, attackHeadline, attackReport, classifyAttackError, CoopRefusal, payChecks, reviewPay } from "./review.js";
+import { acceptedAttack, attackHeadline, attackReport, classifyAttackError, CoopRefusal, mentionsHttpStatus, payChecks, reviewPay } from "./review.js";
 import { deriveScripts } from "./scripts.js";
 import { chainTime } from "./cooplimit.js";
 import {
@@ -238,6 +238,52 @@ describe("attack classification", () => {
     expect(build.outcome).toBe("LOCAL_VALIDATION_ERROR");
     expect(attackReport(build)).toBe("Error");
     expect(attackHeadline(build)).not.toContain("Not refused");
+  });
+
+  it("classifies live preprod strings: validator refusal, Koios 404, and the app guard", () => {
+    const allow = "813f73040e6a447075650379a1600c02e72d642665993e48e351391c";
+    const wallet = "7b95c2a1ddecbb758f0d68de6eae8047b2364093ef8b8f8cb60dbd4a";
+    const live = { allow, wallet, period: "cd".repeat(28) };
+
+    const withdrawal = classifyAttackError(
+      "attack_unlisted_address",
+      new Error(
+        `withdrawal: script evaluation failed: Reward[1] failed: Error evaluated / script: ${allow}`,
+      ),
+      live,
+    );
+    expect(withdrawal.outcome).toBe("EXPECTED_VALIDATOR_REJECTION");
+    expect(attackReport(withdrawal)).toBe("Refused");
+    expect(attackHeadline(withdrawal)).not.toContain("Error");
+    expect(mentionsHttpStatus(allow)).toBe(false);
+    expect(mentionsHttpStatus("HTTP 503")).toBe(true);
+    expect(mentionsHttpStatus('{"status":503}')).toBe(true);
+
+    const spend = classifyAttackError(
+      "attack_single_signature",
+      new Error(
+        `spend: script evaluation failed: Spend[0] failed: Error evaluated / script: ${wallet}`,
+      ),
+      live,
+    );
+    expect(spend.outcome).toBe("EXPECTED_VALIDATOR_REJECTION");
+    expect(attackReport(spend)).toBe("Refused");
+
+    const koios = classifyAttackError("attack_over_cap", new Error("404 Query not Found"), live);
+    expect(koios.outcome).toBe("INFRASTRUCTURE_ERROR");
+    expect(attackReport(koios)).toBe("Error");
+
+    const precheck = classifyAttackError(
+      "attack_over_cap",
+      new Error(
+        "Over the period cap: 450000001 lovelace would be spent and 450000000 lovelace remains.",
+      ),
+      live,
+    );
+    expect(precheck.outcome).toBe("APP_GUARD_REJECTION");
+    expect(precheck.validator).toBe("app guard");
+    expect(attackReport(precheck)).toBe("Refused");
+    expect(attackHeadline(precheck)).toBe("Refused (app guard): attack_over_cap");
   });
 
   it("reserves Not refused for an accepted transaction and Refused for a validator rejection", () => {
