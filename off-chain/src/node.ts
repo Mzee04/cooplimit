@@ -65,8 +65,12 @@ export function loadEnv(envFiles = ["../.env", ".env.local", ".env", "../.env.lo
   } else if (demeter) {
     provider = { kind: "demeter", url: demeterUrl(network in NETWORK_IDS ? network : "preprod", demeter) };
   } else {
-    missing.push("BLOCKFROST_PROJECT_ID or KOIOS_TOKEN (or INDEXER_URL for a devnet)");
-    provider = { kind: "blockfrost", projectId: "" };
+    // Public Koios answers without a token. An empty Bearer header is rejected.
+    provider = {
+      kind: "koios",
+      token: "",
+      network: network in NETWORK_IDS ? network : "preprod",
+    };
   }
 
   if (!mnemonicRaw.trim()) missing.push("MNEMONIC");
@@ -99,7 +103,8 @@ export function createProvider(config: ProviderConfig): ChainProvider {
   }
   if (config.kind === "koios") {
     const network = config.network === "mainnet" ? "api" : config.network;
-    return new KoiosProvider(network, config.token);
+    // A token argument, even "", sets `Authorization: Bearer …`, which Koios rejects.
+    return config.token ? new KoiosProvider(network, config.token) : new KoiosProvider(network);
   }
   if (config.kind === "demeter") return new BlockfrostProvider(config.url);
   return new BlockfrostProvider(config.projectId);

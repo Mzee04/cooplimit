@@ -39,15 +39,18 @@ The network in `.env` is **preprod**. A local devnet still wins when
 
 ### Keys
 
-Copy `off-chain/.env.example` to `off-chain/.env.local` and
-`frontend/.env.example` to `frontend/.env.local`. Fill in a preprod Blockfrost
-project id or a Koios token, plus throwaway preprod mnemonics. Do not commit
-those files. The dashboard also accepts a key pasted into the page.
+Preprod reads use public Koios and send no `Authorization` header. A Koios
+token is optional. Blockfrost is optional and deprecated: sign-ups are closed
+and its preprod endpoint ends 30 Dec 2026. Do not set an empty or dummy Bearer
+token; Koios answers that with 403.
 
-Fund the deployer and the officer wallets from the preprod faucet before
-`just deploy-preprod`. The command writes addresses and policy ids to
-`deployments/preprod.json`. Until that file is filled in, the identifiers
-below are empty on purpose.
+Copy `off-chain/.env.example` to `off-chain/.env.local` for the deployer
+mnemonic and `SUPPLIER_ADDRESSES`. Do not commit that file. The dashboard
+loads with no key.
+
+Only the deployer needs faucet tADA. A deploy ties up about 215 ADA, mostly
+in min-UTxO and reference-script deposits that a later spend can recover.
+The other officers only sign. They do not need a balance.
 
 | | |
 | --- | --- |
@@ -151,8 +154,8 @@ share the shorter delay, because they are the same settings instance.
 
 Yaci Store's address query returns a datum hash that does not match the
 inline datum. The client drops that hash when an inline datum is present and
-lets the transaction builder recompute it. Blockfrost and Koios are expected
-to return a consistent pair; the inline datum is still what the script reads.
+lets the transaction builder recompute it. Koios is expected to return a
+consistent pair; the inline datum is still what the script reads.
 
 This software has not been audited. Contracts Library is pre-release.
 

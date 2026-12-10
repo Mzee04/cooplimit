@@ -54,7 +54,7 @@ export function App() {
   const provider = useMemo(() => {
     if (blockfrost.trim()) return new BlockfrostProvider(blockfrost.trim());
     if (koios.trim()) return new KoiosProvider("preprod", koios.trim());
-    return new KoiosProvider("https://preprod.koios.rest/api/v1");
+    return new KoiosProvider("preprod");
   }, [blockfrost, koios]);
 
   async function withCoop<T>(run: (coop: CoopLimit, wallets: MeshWallet[]) => Promise<T>): Promise<T> {
@@ -185,12 +185,12 @@ export function App() {
 
       <section className="keys">
         <label>
-          Blockfrost preprod project id
-          <input value={blockfrost} onChange={(event) => setBlockfrost(event.target.value)} placeholder="preprod…" autoComplete="off" />
+          Blockfrost project id (optional, deprecated)
+          <input value={blockfrost} onChange={(event) => setBlockfrost(event.target.value)} placeholder="leave empty" autoComplete="off" />
         </label>
         <label>
-          or Koios token
-          <input value={koios} onChange={(event) => setKoios(event.target.value)} placeholder="token" autoComplete="off" />
+          Koios token (optional; public preprod needs none)
+          <input value={koios} onChange={(event) => setKoios(event.target.value)} placeholder="leave empty" autoComplete="off" />
         </label>
         <label className="wide">
           Devnet or preprod throwaway mnemonics, one per line. Not for mainnet. A CIP-30 wallet is preferred when one is installed.
