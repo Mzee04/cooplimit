@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createProvider, loadEnv } from "./node.js";
+import { createProvider, isRetryableTopup, loadEnv, retryTopup } from "./node.js";
 
 const ENV_KEYS = [
   "CARDANO_NETWORK",
@@ -62,5 +62,27 @@ describe("provider selection", () => {
   it("sends a Bearer token only when a Koios token is configured", () => {
     const provider = createProvider({ kind: "koios", token: "real-token", network: "preprod" });
     expect(authorizationHeader(provider)).toBe("Bearer real-token");
+  });
+});
+
+describe("devnet faucet", () => {
+  it("retries a faucet 500 and does not retry a permanent error", async () => {
+    const faucet = new Error(
+      '{"data":{"adaAmount":10000,"status":false,"message":"Topup failed"},"status":500}',
+    );
+    expect(isRetryableTopup(faucet)).toBe(true);
+    let calls = 0;
+    await retryTopup(
+      async () => {
+        calls += 1;
+        if (calls < 3) throw faucet;
+      },
+      { pause: async () => undefined },
+    );
+    expect(calls).toBe(3);
+
+    await expect(retryTopup(async () => {
+      throw new Error("the address is not a bech32 address");
+    }, { attempts: 4, pause: async () => undefined })).rejects.toThrow(/bech32/);
   });
 });

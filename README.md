@@ -174,7 +174,7 @@ Counted from the suites in this repository:
 | Suite | Count |
 | --- | --- |
 | Aiken (`just test-on-chain`) | 42, including the 12 attack cases |
-| MeshJS unit (`off-chain`, no devnet) | 33, including chain time and attack-report cases |
+| MeshJS unit (`off-chain`, no devnet) | 34, including chain time, attack-report, and faucet-retry cases |
 | Devnet | 1 test: deposit, a valid spend, refusal of an over-cap spend, an unlisted address, and a single signature. It runs when Yaci DevKit is up and skips otherwise. |
 
 ## Attack matrix
