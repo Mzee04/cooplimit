@@ -123,6 +123,31 @@ a { color: #1f4d32; }
 details summary { cursor: pointer; font-weight: 600; }
 details label { margin-top: 12px; }
 
+.banner {
+  margin: 0;
+  padding: 12px;
+  border-radius: 12px;
+  background: #c4552a;
+  color: #fffaf1;
+}
+
+.cta { background: #c4552a; }
+.toggle { display: flex; align-items: center; gap: 8px; }
+.developer { display: grid; gap: 12px; }
+.checks { margin: 0; padding-left: 18px; }
+
 @media (max-width: 700px) {
   .figures { grid-template-columns: 1fr; }
+  .recorded { display: block; overflow-x: auto; }
+  nav button { flex: 1 1 calc(50% - 8px); }
+}
+
+@media (max-width: 375px) {
+  .page { padding: 16px 12px 48px; }
+  header h1 { font-size: 40px; }
+  .figures { grid-template-columns: 1fr; }
+  article strong { font-size: 22px; }
+  nav { flex-direction: column; }
+  nav button, .row button, .cta { width: 100%; }
+  .recorded { font-size: 13px; }
 }

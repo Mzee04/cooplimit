@@ -6,8 +6,9 @@ import {
   PLACEHOLDER,
   attackHeadline,
   isDeployed,
-  payChecks,
-  periodEnd,
+  previewChecks,
+  scriptDrift,
+  secondsUntilReset,
   selectSigners,
   type AttackId,
   type AttackResult,
@@ -17,7 +18,24 @@ import {
 
 type Tab = "ledger" | "pay" | "break" | "brake" | "officers";
 
-const ada = (lovelace: bigint) => `${(Number(lovelace) / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 2 })} ADA`;
+const tada = (lovelace: bigint) => `${(Number(lovelace) / 1_000_000).toLocaleString(undefined, { maximumFractionDigits: 2 })} tADA`;
+
+function shortHash(value: string): string {
+  return value.length > 18 ? `${value.slice(0, 8)}…${value.slice(-6)}` : value;
+}
+
+type EvidenceFile = {
+  activity?: { label: string; ada?: string; txHash: string }[];
+  attacks?: { id: string; label: string; detail?: string; raw?: string; mode?: string }[];
+  demo?: { steps?: { name: string; txHash?: string; raw?: string; label?: string }[] };
+};
+
+type Cip30 = {
+  signTx: (tx: string, partial?: boolean) => Promise<string>;
+  getNetworkId: () => Promise<number>;
+  getUsedAddresses: () => Promise<string[]>;
+  getChangeAddress: () => Promise<string>;
+};
 
 const SCAN = "https://preprod.cardanoscan.io";
 
@@ -69,6 +87,12 @@ export function App() {
       .catch(() => {
         if (!cancelled) setStatus("This build has not been deployed to preprod yet.");
       });
+    fetch("/evidence.json")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((json: EvidenceFile | null) => {
+        if (!cancelled && json) setEvidence(json);
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -78,7 +102,12 @@ export function App() {
   const [payTo, setPayTo] = useState(deployment.suppliers[0] ?? "");
   const [payAda, setPayAda] = useState("100");
 
-  const [cip30, setCip30] = useState<{ signTx: (tx: string, partial?: boolean) => Promise<string>; getNetworkId: () => Promise<number> } | null>(null);
+  const [cip30, setCip30] = useState<Cip30 | null>(null);
+  const [cip30Hashes, setCip30Hashes] = useState<string[]>([]);
+  const [developerMode, setDeveloperMode] = useState(false);
+  const [evidence, setEvidence] = useState<EvidenceFile | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const [clock, setClock] = useState(() => Date.now());
   const provider = useMemo(() => {
     if (blockfrost.trim()) return new BlockfrostProvider(blockfrost.trim());
     // Public Koios answers preflight but sends no Access-Control-Allow-Origin on the
@@ -117,6 +146,7 @@ export function App() {
     try {
       const next = await openCoop().view();
       setView(next);
+      setUpdatedAt(Date.now());
       setPayTo((current) => current || next.suppliers[0] || "");
       setStatus("Treasury loaded from preprod. No wallet is required to read it.");
     } catch (err) {
@@ -135,6 +165,7 @@ export function App() {
       .then((next) => {
         if (cancelled) return;
         setView(next);
+        setUpdatedAt(Date.now());
         setPayTo((current) => current || next.suppliers[0] || "");
         setStatus("Treasury loaded from preprod. No wallet is required to read it.");
       })
@@ -148,23 +179,80 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deployed, deployment.walletPolicyId, blockfrost, koios]);
 
+  useEffect(() => {
+    const tick = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(tick);
+  }, []);
+
+  useEffect(() => {
+    if (!deployed) return;
+    const refresh = window.setInterval(() => {
+      openCoop()
+        .view()
+        .then((next) => {
+          setView(next);
+          setUpdatedAt(Date.now());
+        })
+        .catch(() => undefined);
+    }, 20_000);
+    return () => window.clearInterval(refresh);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deployed, deployment.walletPolicyId, blockfrost, koios]);
+
+  async function keyHashesOf(api: Cip30): Promise<string[]> {
+    const raw = [...(await api.getUsedAddresses()), await api.getChangeAddress()];
+    const hashes: string[] = [];
+    for (const address of raw) {
+      try {
+        const parsed = deserializeAddress(address);
+        if (parsed.pubKeyHash) hashes.push(parsed.pubKeyHash);
+      } catch {
+        // CIP-30 may return an address this decoder skips.
+      }
+    }
+    return [...new Set(hashes)];
+  }
+
+  async function gatherWitnesses(officers: string[], threshold: number) {
+    const available: { hash: string; wallet: MeshWallet | Cip30 }[] = [];
+    if (cip30) {
+      for (const hash of cip30Hashes) {
+        if (officers.includes(hash)) available.push({ hash, wallet: cip30 });
+      }
+    }
+    if (developerMode) {
+      const lists = mnemonics.split("\n").map(wordsOf).filter((words) => words.length > 0);
+      for (const words of lists) {
+        const wallet = new MeshWallet({
+          networkId: 0,
+          fetcher: provider,
+          submitter: provider,
+          key: { type: "mnemonic", words },
+        });
+        await wallet.init();
+        const { pubKeyHash } = deserializeAddress(await wallet.getChangeAddress());
+        if (pubKeyHash) available.push({ hash: pubKeyHash, wallet });
+      }
+    }
+    const chosen = selectSigners(officers, threshold, available);
+    const mesh = chosen.map((item) => item.wallet).filter((wallet): wallet is MeshWallet => wallet instanceof MeshWallet);
+    return { hashes: chosen.map((item) => item.hash), signers: chosen.map((item) => item.wallet), payer: mesh[0] };
+  }
+
   async function submitPay() {
     setBusy(true);
     try {
-      const hash = await withCoop(async (coop, wallets) => {
-        if (!/^\d+$/.test(payAda)) throw new Error("Enter a whole number of ADA.");
-        const viewNow = await coop.view();
-        const available = [];
-        for (const wallet of wallets) {
-          const { pubKeyHash } = deserializeAddress(await wallet.getChangeAddress());
-          if (pubKeyHash) available.push({ hash: pubKeyHash, wallet });
-        }
-        const chosen = selectSigners(viewNow.officers, viewNow.threshold, available);
-        const built = await coop.pay(payTo, BigInt(payAda) * 1_000_000n, chosen.map((item) => item.hash));
-        await built.sign({ signers: cip30 ? [...chosen.map((item) => item.wallet), cip30] : chosen.map((item) => item.wallet) });
+      const hash = await (async () => {
+        if (!/^\d+$/.test(payAda)) throw new Error("Enter a whole number of tADA.");
+        const viewNow = await openCoop().view();
+        const witnesses = await gatherWitnesses(viewNow.officers, viewNow.threshold);
+        if (!witnesses.payer) throw new Error("Awaiting a fee-paying officer wallet. Turn on developer mode to supply one.");
+        const coop = openCoop(witnesses.payer);
+        const built = await coop.pay(payTo, BigInt(payAda) * 1_000_000n, witnesses.hashes);
+        await built.sign({ signers: witnesses.signers });
         await built.submit();
         return built.txHash;
-      });
+      })();
       setStatus(`Submitted ${hash}. It is not confirmed until the indexer shows it in a block.`);
       await load();
     } catch (err) {
@@ -190,12 +278,13 @@ export function App() {
   async function pause(next: boolean) {
     setBusy(true);
     try {
-      await withCoop(async (coop, wallets) => {
-        const proposal = await coop.proposePause(next);
-        await proposal.built.sign({ signers: wallets.slice(0, deployment.threshold) });
-        await proposal.built.submit();
-        setStatus(`Proposed. Apply becomes valid at ${new Date(proposal.applyAfter).toLocaleString()}. Apply it from the same panel once that time has passed.`);
-      });
+      const viewNow = await openCoop().view();
+      const witnesses = await gatherWitnesses(viewNow.officers, viewNow.threshold);
+      if (!witnesses.payer) throw new Error("Awaiting a fee-paying officer wallet. Turn on developer mode to supply one.");
+      const proposal = await openCoop(witnesses.payer).proposePause(next, witnesses.hashes);
+      await proposal.built.sign({ signers: witnesses.signers });
+      await proposal.built.submit();
+      setStatus(`Proposed. Apply becomes valid at ${new Date(proposal.applyAfter).toLocaleString()}. Apply it from the same panel once that time has passed.`);
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err));
     } finally {
@@ -206,12 +295,15 @@ export function App() {
   async function applyPause() {
     setBusy(true);
     try {
-      const hash = await withCoop(async (coop, wallets) => {
-        const built = await coop.applyPause();
-        await built.sign({ signers: wallets.slice(0, deployment.threshold) });
+      const hash = await (async () => {
+        const viewNow = await openCoop().view();
+        const witnesses = await gatherWitnesses(viewNow.officers, viewNow.threshold);
+        if (!witnesses.payer) throw new Error("Awaiting a fee-paying officer wallet. Turn on developer mode to supply one.");
+        const built = await openCoop(witnesses.payer).applyPause(witnesses.hashes);
+        await built.sign({ signers: witnesses.signers });
         await built.submit();
         return built.txHash;
-      });
+      })();
       setStatus(`Pause change applied. ${hash}`);
       await load();
     } catch (err) {
@@ -238,24 +330,10 @@ export function App() {
       <section className="keys">
         <p>This page reads preprod through public Koios. No API key and no wallet are required.</p>
         <button type="button" onClick={load} disabled={busy || !deployed}>Reload treasury</button>
-        <details>
-          <summary>Officer tools (optional)</summary>
-          <label>
-            Blockfrost project id (optional, deprecated)
-            <input value={blockfrost} onChange={(event) => setBlockfrost(event.target.value)} placeholder="leave empty" autoComplete="off" />
-          </label>
-          <label>
-            Koios token (optional; public preprod needs none)
-            <input value={koios} onChange={(event) => setKoios(event.target.value)} placeholder="leave empty" autoComplete="off" />
-          </label>
-          <label className="wide">
-            Officer mnemonics, one per line, only if you are signing. Not for mainnet. A CIP-30 wallet can co-sign instead.
-            <textarea value={mnemonics} onChange={(event) => setMnemonics(event.target.value)} rows={3} autoComplete="off" />
-          </label>
-          <button
+        <button
           type="button"
           onClick={async () => {
-            const cardano = (window as unknown as { cardano?: Record<string, { enable?: () => Promise<{ signTx: (tx: string, partial?: boolean) => Promise<string>; getNetworkId: () => Promise<number> }> }> }).cardano;
+            const cardano = (window as unknown as { cardano?: Record<string, { enable?: () => Promise<Cip30> }> }).cardano;
             const entry = cardano && Object.values(cardano).find((item) => typeof item?.enable === "function");
             if (!entry?.enable) {
               setStatus("No CIP-30 wallet is installed. The read-only ledger still loads.");
@@ -267,13 +345,43 @@ export function App() {
               return;
             }
             setCip30(api);
-            setStatus("CIP-30 wallet enabled. It can co-sign a preprod or devnet transaction.");
+            const hashes = await keyHashesOf(api);
+            setCip30Hashes(hashes);
+            const matched = view ? hashes.filter((hash) => view.officers.includes(hash)).length : hashes.length;
+            setStatus(matched > 0 ? `CIP-30 wallet matches ${matched} current officer key${matched === 1 ? "" : "s"}.` : "CIP-30 wallet is connected. Its key is not a current officer.");
           }}
         >
           Connect CIP-30 wallet
-          </button>
-        </details>
+        </button>
+        <label className="toggle">
+          <input type="checkbox" checked={developerMode} onChange={(event) => setDeveloperMode(event.target.checked)} />
+          Developer mode
+        </label>
+        {developerMode && (
+          <div className="developer">
+            <label>
+              Blockfrost project id (optional, deprecated)
+              <input value={blockfrost} onChange={(event) => setBlockfrost(event.target.value)} placeholder="leave empty" autoComplete="off" />
+            </label>
+            <label>
+              Koios token (optional; public preprod needs none)
+              <input value={koios} onChange={(event) => setKoios(event.target.value)} placeholder="leave empty" autoComplete="off" />
+            </label>
+            <label className="wide">
+              Officer mnemonics, one per line. Hidden unless developer mode is on. Not for mainnet.
+              <textarea value={mnemonics} onChange={(event) => setMnemonics(event.target.value)} rows={3} autoComplete="off" />
+            </label>
+          </div>
+        )}
         <p className="status">{status}</p>
+        <button type="button" className="cta" onClick={() => setTab("break")}>Try to break it</button>
+      </section>
+
+      <section className="panel limit">
+        <h2>Governance limitations</h2>
+        <p>
+          Two officers can replace a stateless spender script, including the fee cap and the pause gate, in one transaction. Those rules are not immutable. They cannot close the wallet or burn the officer-settings token. Closing would skip the spend rules, so <code>officers_auth</code> rejects every burn.
+        </p>
       </section>
 
       <nav>
@@ -289,7 +397,7 @@ export function App() {
           <div className="figures">
             <article>
               <span>Balance</span>
-              <strong>{view ? ada(view.balanceLovelace) : "—"}</strong>
+              <strong>{view ? tada(view.balanceLovelace) : "—"}</strong>
             </article>
             <article>
               <span>Brake</span>
@@ -305,24 +413,56 @@ export function App() {
           </div>
           <p className="caption">
             {view
-              ? `${ada(used)} used this period · ${ada(view.remainingLovelace)} still allowed of ${ada(view.maxSpendLovelace)} · ${Math.max(0, Math.ceil(((view.period.period > 0 ? view.period.period : periodEnd(view.asOf, deployment.periodIntervalMs)) - view.asOf) / 1000))} s until the period resets, measured from the chain tip`
+              ? `${tada(used)} used this period · ${tada(view.remainingLovelace)} still allowed of ${tada(view.maxSpendLovelace)} · ${secondsUntilReset(view.asOf + (updatedAt ? clock - updatedAt : 0), deployment.periodIntervalMs)}s until the period resets`
               : "The period bar fills from the chain tip. No wallet is required to read it."}
+            {updatedAt ? ` · Updated ${Math.max(0, Math.round((clock - updatedAt) / 1000))}s ago` : ""}
           </p>
-          <Identity deployment={deployment} />
-          <h2>On preprod</h2>
+          {view && scriptDrift([...view.spenderHashes, ...view.depositorHashes], {
+            "period limit": deployment.periodHash,
+            "allow-list": deployment.allowListHash,
+            "fee cap": deployment.feeCapHash,
+            "pause gate": deployment.pauseGateHash,
+            "deposit list": deployment.depositAllowHash,
+          }).length > 0 && (
+            <p className="banner">
+              The live wallet datum does not match deployments/preprod.json. A spender script may have been replaced.
+              {" "}
+              {scriptDrift([...view.spenderHashes, ...view.depositorHashes], {
+                "period limit": deployment.periodHash,
+                "allow-list": deployment.allowListHash,
+                "fee cap": deployment.feeCapHash,
+                "pause gate": deployment.pauseGateHash,
+                "deposit list": deployment.depositAllowHash,
+              }).join("; ")}
+            </p>
+          )}
+          <h2>Recent activity</h2>
           <ul className="evidence">
-            {deployment.pointerAddress && <li><a href={explorerAddress(deployment.pointerAddress)}>Pointer address</a> · <a href={explorerPolicy(deployment.pointerPolicyId)}>{deployment.pointerPolicyId}</a></li>}
-            {deployment.settingsAddress && <li><a href={explorerAddress(deployment.settingsAddress)}>Officer settings address</a> · <a href={explorerPolicy(deployment.settingsPolicyId)}>{deployment.settingsPolicyId}</a></li>}
-            {deployment.pauseAddress && <li><a href={explorerAddress(deployment.pauseAddress)}>Pause settings address</a> · <a href={explorerPolicy(deployment.pausePolicyId)}>{deployment.pausePolicyId}</a></li>}
-            <li><a href={explorerTx(DEMO_DEPOSIT)}>Deposit of 200 tADA</a></li>
-            <li>
-              <a href={explorerTx(DEMO_PAYMENT)}>2-of-3 payment of 50 tADA to supplier 1</a>
-              <span> Treasury 210 to 160 tADA. 450 of 500 tADA left in the period. Fee 1.034021 tADA.</span>
-            </li>
-            {(deployment.txHashes ?? []).map((hash, index) => (
-              <li key={hash}><a href={explorerTx(hash)}>Deploy transaction {index + 1}</a></li>
+            {(evidence?.activity ?? [
+              { label: "Deposit", ada: "+200", txHash: DEMO_DEPOSIT },
+              { label: "Payment to supplier 1", ada: "-50", txHash: DEMO_PAYMENT },
+            ]).map((item) => (
+              <li key={item.txHash}>
+                <a href={explorerTx(item.txHash)}>{item.label}{item.ada ? ` ${item.ada} tADA` : ""}</a>
+              </li>
+            ))}
+            {(evidence?.demo?.steps ?? []).filter((step) => step.txHash).map((step) => (
+              <li key={step.txHash}><a href={explorerTx(step.txHash!)}>{step.name}</a></li>
             ))}
           </ul>
+          <Defense evidence={evidence} />
+          <details>
+            <summary>Technical evidence</summary>
+            <Identity deployment={deployment} />
+            <ul className="evidence">
+              {deployment.pointerAddress && <li><a href={explorerAddress(deployment.pointerAddress)}>Pointer address</a> · <a href={explorerPolicy(deployment.pointerPolicyId)}>{shortHash(deployment.pointerPolicyId)}</a></li>}
+              {deployment.settingsAddress && <li><a href={explorerAddress(deployment.settingsAddress)}>Officer settings address</a> · <a href={explorerPolicy(deployment.settingsPolicyId)}>{shortHash(deployment.settingsPolicyId)}</a></li>}
+              {deployment.pauseAddress && <li><a href={explorerAddress(deployment.pauseAddress)}>Pause settings address</a> · <a href={explorerPolicy(deployment.pausePolicyId)}>{shortHash(deployment.pausePolicyId)}</a></li>}
+              {(deployment.txHashes ?? []).map((hash, index) => (
+                <li key={hash}><a href={explorerTx(hash)}>Deploy transaction {index + 1}</a> · {shortHash(hash)}</li>
+              ))}
+            </ul>
+          </details>
         </section>
       )}
 
@@ -333,16 +473,17 @@ export function App() {
             <input value={payTo} onChange={(event) => setPayTo(event.target.value)} />
           </label>
           <label>
-            Amount (ADA)
+            Amount (tADA)
             <input value={payAda} onChange={(event) => setPayAda(event.target.value)} />
           </label>
           {view && /^\d+$/.test(payAda) && (
             <ul className="checks">
-              {payChecks({
+              {previewChecks({
                 paused: view.paused,
                 recipient: payTo,
                 allowed: [...view.suppliers, ...deployment.officerAddresses],
-                signers: view.officers.slice(0, view.threshold),
+                witnesses: cip30Hashes.filter((hash) => view.officers.includes(hash)),
+                witnessesKnown: cip30 !== null,
                 officers: view.officers,
                 threshold: view.threshold,
                 amount: BigInt(payAda) * 1_000_000n,
@@ -350,10 +491,10 @@ export function App() {
                 nowMs: view.asOf,
                 intervalMs: deployment.periodIntervalMs,
                 maxSpend: view.maxSpendLovelace,
-                fee: 0n,
+                fee: null,
                 maxFee: BigInt(deployment.maxFeeLovelace || "0"),
               }).map((check) => (
-                <li key={check.id}>{check.pass ? "Pass" : "Fail"} — {check.label}: {check.detail}</li>
+                <li key={check.id}>{check.state} — {check.label}: {check.detail}</li>
               ))}
             </ul>
           )}
@@ -364,6 +505,7 @@ export function App() {
 
       {tab === "break" && (
         <section className="panel">
+          <Defense evidence={evidence} />
           <h2>Recorded</h2>
           <p>
             These three attacks are evaluated, not submitted. Building one needs an officer key, so this page shows the recorded rows. There is no transaction link because nothing was submitted. Run on 10 Dec 2026, about 22:00 WAT, against the live preprod deployment.
@@ -381,7 +523,7 @@ export function App() {
               ))}
             </tbody>
           </table>
-          <p className="caption">{attacks.length === 0 ? "An officer with a mnemonic can evaluate below. The page does not submit those transactions." : `${refused} / ${attacks.length} refused by the expected script`}</p>
+          <p className="caption">{attacks.length === 0 ? "Developer mode can evaluate an attack below. The page does not submit those transactions." : `${refused} / ${attacks.length} refused by the expected script`}</p>
           <div className="attacks">
             {ATTACKS.map((attack) => {
               const result = attacks.find((item) => item.id === attack.id);
@@ -439,6 +581,34 @@ export function App() {
   );
 }
 
+function Defense({ evidence }: { evidence: EvidenceFile | null }) {
+  const rows = evidence?.attacks ?? [];
+  const validators = rows.filter((row) => row.label === "validator refusal").length;
+  const guards = rows.filter((row) => row.label === "application guard").length;
+  return (
+    <div>
+      <h2>Treasury defense evidence</h2>
+      <p className="caption">{validators} validator refusals · {guards} application-guard refusals. Attacks are evaluated, not submitted.</p>
+      {rows.length > 0 && (
+        <table className="recorded">
+          <thead>
+            <tr><th>Attack</th><th>Label</th><th>Evidence</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={`${row.id}-${row.mode ?? index}`}>
+                <td>{row.id}{row.mode === "evaluate-on-chain" ? " (on-chain)" : ""}</td>
+                <td>{row.label}</td>
+                <td>{row.raw ?? row.detail ?? ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
 function Identity({ deployment }: { deployment: CoopDeployment }) {
   const rows: [string, string][] = [
     ["Wallet address", deployment.walletAddress],
@@ -454,7 +624,7 @@ function Identity({ deployment }: { deployment: CoopDeployment }) {
       {rows.map(([label, value]) => (
         <div key={label}>
           <dt>{label}</dt>
-          <dd>{value ? <a href={value.startsWith("addr") ? explorerAddress(value) : explorerPolicy(value)}>{value}</a> : "not deployed"}</dd>
+          <dd>{value ? <a href={value.startsWith("addr") ? explorerAddress(value) : explorerPolicy(value)} title={value}>{shortHash(value)}</a> : "not deployed"}</dd>
         </div>
       ))}
     </dl>

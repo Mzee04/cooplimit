@@ -245,5 +245,5 @@ export async function topupOnDevnet(provider: ChainProvider, address: string, ad
 export function explorerTx(network: string, txHash: string): string {
   if (network === "mainnet") return `https://cexplorer.io/tx/${txHash}`;
   if (network === "preview") return `https://preview.cexplorer.io/tx/${txHash}`;
-  return `https://preprod.cexplorer.io/tx/${txHash}`;
+  return `https://preprod.cardanoscan.io/transaction/${txHash}`;
 }

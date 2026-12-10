@@ -206,11 +206,11 @@ async function setSuppliers(list: string): Promise<void> {
   printTx(env.network, hash);
 }
 
-async function attack(id: string): Promise<void> {
+async function attack(id: string, evaluateOnChain = false): Promise<void> {
   const known = ATTACKS.find((item) => item.id === id);
   if (!known) throw new Error(`Unknown attack. Use one of: ${ATTACKS.map((item) => item.id).join(", ")}`);
   const { coop } = await connect();
-  const result = await coop.attack(id as AttackId);
+  const result = await coop.attack(id as AttackId, evaluateOnChain ? { evaluateOnChain: true } : undefined);
   console.log(attackHeadline(result));
   console.log(result.detail);
   if (!result.refused) process.exitCode = 1;
@@ -265,8 +265,8 @@ async function main(): Promise<void> {
       for (const item of ATTACKS) console.log(`${item.id}  ${item.title}  (${item.aiken})`);
       break;
     case "attack":
-      if (!args[0]) throw new Error("usage: attack <id>");
-      await attack(args[0]);
+      if (!args[0]) throw new Error("usage: attack <id> [--evaluate-on-chain]");
+      await attack(args[0], args.includes("--evaluate-on-chain"));
       break;
     default:
       throw new Error(

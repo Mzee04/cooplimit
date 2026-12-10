@@ -38,7 +38,9 @@ export class PrerequisiteMissing extends Error {
   }
 }
 
-export type PayCheck = { id: string; label: string; pass: boolean; detail: string };
+export type CheckState = "VERIFIED" | "PENDING" | "FAILED";
+
+export type PayCheck = { id: string; label: string; pass: boolean; detail: string; state?: CheckState };
 
 export function payChecks(input: {
   paused: boolean;
@@ -104,6 +106,61 @@ export function payChecks(input: {
           : `Fee ${input.fee} is above the ${input.maxFee} lovelace cap.`,
     },
   ];
+}
+
+/**
+ * What the payment screen shows before anyone has signed.
+ * Allow-list, pause, and the period cap are verified from chain data.
+ * Signatures stay pending until real witnesses exist. The fee stays pending
+ * until a built transaction reports it.
+ */
+export function previewChecks(input: {
+  paused: boolean;
+  recipient: string;
+  allowed: string[];
+  witnesses: string[];
+  witnessesKnown: boolean;
+  officers: string[];
+  threshold: number;
+  amount: bigint;
+  period: PeriodState;
+  nowMs: number;
+  intervalMs: number;
+  maxSpend: bigint;
+  fee: bigint | null;
+  maxFee: bigint;
+}): Array<PayCheck & { state: CheckState }> {
+  const checks = payChecks({
+    paused: input.paused,
+    recipient: input.recipient,
+    allowed: input.allowed,
+    signers: input.witnessesKnown ? input.witnesses : [],
+    officers: input.officers,
+    threshold: input.threshold,
+    amount: input.amount,
+    period: input.period,
+    nowMs: input.nowMs,
+    intervalMs: input.intervalMs,
+    maxSpend: input.maxSpend,
+    fee: input.fee ?? 0n,
+    maxFee: input.maxFee,
+  });
+  return checks.map((check) => {
+    if (check.id === "threshold" && !input.witnessesKnown) {
+      return { ...check, state: "PENDING", pass: false, detail: `Awaiting ${input.threshold} approvals` };
+    }
+    if (check.id === "fee" && input.fee === null) {
+      return { ...check, state: "PENDING", pass: true, detail: "Not calculated" };
+    }
+    if (check.id === "threshold" && input.witnessesKnown && !check.pass) {
+      return {
+        ...check,
+        state: "FAILED",
+        detail: `Awaiting ${input.threshold} approvals. Matched ${new Set(input.witnesses.filter((hash) => input.officers.includes(hash))).size}.`,
+      };
+    }
+    return { ...check, state: check.pass ? "VERIFIED" : "FAILED" };
+  });
 }
 
 export function reviewPay(input: Parameters<typeof payChecks>[0]): void {
@@ -254,4 +311,13 @@ export function attackReport(result: AttackResult): "Refused" | "Not refused" | 
 export function attackHeadline(result: AttackResult): string {
   if (result.outcome === "APP_GUARD_REJECTION") return `Refused (app guard): ${result.reason}`;
   return `${attackReport(result)}: ${result.reason}`;
+}
+
+/** How an evidence row should be labelled. Infrastructure failures are neither. */
+export function evidenceLabel(result: AttackResult): "validator refusal" | "application guard" | "other" {
+  if (result.outcome === "APP_GUARD_REJECTION") return "application guard";
+  if (result.outcome === "EXPECTED_VALIDATOR_REJECTION" || result.outcome === "UNEXPECTED_VALIDATOR_REJECTION") {
+    return "validator refusal";
+  }
+  return "other";
 }

@@ -7,6 +7,7 @@ _install:
 dev: _install
     @mkdir -p public
     @cp -f ../deployments/preprod.json public/preprod.json
+    @cp -f ../evidence/preprod-demo.json public/evidence.json
     npm run dev
 
 build: _install

@@ -32,9 +32,14 @@ https://cooplimit-allahumuhyy767-3163s-projects.vercel.app . The host forwards
 `/koios/*` to public preprod Koios, because Koios sends no CORS header on real
 responses and a browser cannot call it directly.
 
-Two officers still can swap a stateless spender script, including the fee cap
-or the pause gate, because those hashes cannot be fixed inside `officers_auth`
-without a script-hash cycle. They cannot close the wallet.
+## Governance limitations
+
+Two officers can replace a stateless spender script, including the fee cap
+and the pause gate, in one transaction. Those spending rules are not
+immutable: the hashes cannot be fixed inside `officers_auth` without a
+script-hash cycle. They cannot close the wallet or burn the officer-settings
+token. The dashboard shows the same limit, and it warns if the live wallet
+datum's script hashes no longer match `deployments/preprod.json`.
 
 | | |
 | --- | --- |
@@ -181,7 +186,7 @@ Counted from the suites in this repository:
 | Suite | Count |
 | --- | --- |
 | Aiken (`just test-on-chain`) | 42, including the 12 attack cases |
-| MeshJS unit (`off-chain`, no devnet) | 34, including chain time, attack-report, and faucet-retry cases |
+| MeshJS unit (`off-chain`, no devnet) | 38, including payment preview, period reset, script drift, and evidence labels |
 | Devnet | 1 test: deposit, a valid spend, refusal of an over-cap spend, an unlisted address, and a single signature. It runs when Yaci DevKit is up and skips otherwise. |
 
 ## Attack matrix
@@ -252,6 +257,27 @@ devnet/       Yaci DevKit
 spec/         Protocol specification
 deployments/  preprod.json, filled in by the deploy command
 ```
+
+## Preprod demos
+
+These scripts use the officer mnemonics in `off-chain/.env.local`. They are
+not run in CI. Each step writes a transaction hash or the raw evaluator text
+into `evidence/preprod-demo.json`. The dashboard reads that file. Do not put
+seeds in the evidence file.
+
+```bash
+cd off-chain
+npm run demo:attacks    # evaluate every attack, do not submit
+npm run demo:over-cap   # same, and also evaluate over-cap against the period validator
+npm run demo:pause      # pause, expect a pause-gate refusal, resume, pay 10 tADA
+```
+
+`demo:over-cap` is the developer path that skips the local period-cap guard.
+The default attack still stops at that guard. `npx tsx src/cli.ts attack attack_over_cap --evaluate-on-chain` does the same for one case.
+
+`demo:pause` proposes a pause, waits out `pauseDelayMs`, applies it, evaluates
+a payment while paused (not submitted), then proposes and applies a resume
+and submits a 2-of-3 payment of 10 tADA to supplier 1.
 
 ## CLI
 
