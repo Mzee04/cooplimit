@@ -1,5 +1,0 @@
-2026-12-10 19:01:17,935 [           main] WARN  o.s.m.p.r.SyncStatelessMcpResourceProvider - No resource methods found in the provided resource objects: []
-2026-12-10 19:01:17,935 [           main] WARN  o.s.m.p.r.SyncStatelessMcpResourceProvider - No resource methods found in the provided resource objects: []
-2026-12-10 19:01:17,935 [           main] WARN  o.s.m.p.p.SyncStatelessMcpPromptProvider - No prompt methods found in the provided prompt objects: []
-2026-12-10 19:01:17,935 [           main] WARN  o.s.m.p.c.SyncStatelessMcpCompleteProvider - No complete methods found in the provided complete objects: []
-2026-12-10 19:01:17,935 [           main] WARN  o.s.m.p.t.SyncStatelessMcpToolProvider   - No tool methods found in the provided tool objects: []
