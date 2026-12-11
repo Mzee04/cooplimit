@@ -1,6 +1,6 @@
 {
   "network": "preprod",
-  "note": "Attack rows were written by npm run demo:attacks. Transactions were evaluated, not submitted.",
+  "note": "Attack rows were written by npm run demo:over-cap on 11 Dec 2026 (with --evaluate-on-chain), after a 400 tADA deposit took the treasury to 550 tADA. Transactions were evaluated, not submitted. No hash in this file was invented.",
   "activity": [
     {
       "label": "Deposit",
@@ -16,15 +16,27 @@
       "label": "Payment to supplier 1",
       "ada": "-10",
       "txHash": "696a2867694885a6a873079adafbfe77a311288acb9fbc7b65550ce21ee18ed2"
+    },
+    {
+      "label": "Deposit",
+      "ada": "+400",
+      "txHash": "a2767d2e652897dc4c9659b04ae3222b59f10816992513fd37ee3517541fc579"
     }
   ],
   "attacks": [
     {
       "id": "attack_over_cap",
       "label": "application guard",
-      "detail": "Over the period cap: 490000001 lovelace would be spent and 490000000 lovelace remains.",
-      "raw": "Over the period cap: 490000001 lovelace would be spent and 490000000 lovelace remains.",
+      "detail": "Over the period cap: 500000001 lovelace would be spent and 500000000 lovelace remains.",
+      "raw": "Over the period cap: 500000001 lovelace would be spent and 500000000 lovelace remains.",
       "mode": "default"
+    },
+    {
+      "id": "attack_over_cap",
+      "label": "validator refusal",
+      "detail": "withdrawal: script evaluation failed: Reward[3] failed: Error evaluated\nscript: d398e08f3915348dbed502fa25ad4abbd812855590cd3d337bfbaede\nspent budget: { mem: 364846, steps: 121039806 }",
+      "raw": "withdrawal: script evaluation failed: Reward[3] failed: Error evaluated\nscript: d398e08f3915348dbed502fa25ad4abbd812855590cd3d337bfbaede\nspent budget: { mem: 364846, steps: 121039806 }",
+      "mode": "evaluate-on-chain"
     },
     {
       "id": "attack_unlisted_address",
@@ -78,8 +90,8 @@
     {
       "id": "attack_double_spend_period",
       "label": "validator refusal",
-      "detail": "withdrawal: script evaluation failed: Reward[3] failed: Error evaluated\nscript: d398e08f3915348dbed502fa25ad4abbd812855590cd3d337bfbaede\nspent budget: { mem: 373162, steps: 124057871 }",
-      "raw": "withdrawal: script evaluation failed: Reward[3] failed: Error evaluated\nscript: d398e08f3915348dbed502fa25ad4abbd812855590cd3d337bfbaede\nspent budget: { mem: 373162, steps: 124057871 }",
+      "detail": "withdrawal: script evaluation failed: Reward[3] failed: Error evaluated\nscript: d398e08f3915348dbed502fa25ad4abbd812855590cd3d337bfbaede\nspent budget: { mem: 366876, steps: 121742662 }",
+      "raw": "withdrawal: script evaluation failed: Reward[3] failed: Error evaluated\nscript: d398e08f3915348dbed502fa25ad4abbd812855590cd3d337bfbaede\nspent budget: { mem: 366876, steps: 121742662 }",
       "mode": "default"
     },
     {

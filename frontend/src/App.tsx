@@ -56,7 +56,7 @@ const DEMO_DEPOSIT = "d204743bed8944243b4569478db80d16375c201a9549fab31db5fc27ec
 const DEMO_PAYMENT = "b6a586da17377d546aa5c9081d2f2fbad2018c67a94eee08d28bd4d6ca16a2b1";
 
 const RECORDED_ATTACKS: { id: AttackId; title: string; outcome: string }[] = [
-  { id: "attack_over_cap", title: "Over the period cap", outcome: "Refused by the app guard before a transaction was built (500000001 lovelace asked, 500000000 left). On-chain check: Aiken test attack_over_cap." },
+  { id: "attack_over_cap", title: "Over the period cap", outcome: "Refused on chain: period validator d398e08f…aede failed to evaluate (Reward[3]). The app guard also refuses it earlier." },
   { id: "attack_unlisted_address", title: "Unlisted address", outcome: "Refused on chain: allow_list script 813f7304…391c failed to evaluate (Reward[1])." },
   { id: "attack_single_signature", title: "Single signature", outcome: "Refused on chain: wallet script 7b95c2a1…dbd4a failed to evaluate (Spend[0])." },
 ];

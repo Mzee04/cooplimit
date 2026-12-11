@@ -89,18 +89,26 @@ inflated fee (`fee_cap` `8222511d…`), junk token deposit (`deposit_allow`
 boundary cross (all three by the period validator `d398e08f…`). Four rows are
 not refusals and are labelled `other` in `evidence/preprod-demo.json` with the
 raw reason: the pause and officer-delay attacks need a live prerequisite, and
-two oversized transactions exceed the 16384-byte limit. Over the period cap is
-refused by the app guard only. An on-chain evaluation of it (`npm run
-demo:over-cap`) cannot be built today: the treasury holds 160 tADA, less than
-the 500 tADA cap, so the transaction would pay out more than the wallet holds.
-The period validator's own over-cap check is the Aiken test `attack_over_cap`.
+two oversized transactions exceed the 16384-byte limit.
+
+On 11 Dec 2026 at about 06:07 WAT a [deposit of 400 tADA](https://preprod.cardanoscan.io/transaction/a2767d2e652897dc4c9659b04ae3222b59f10816992513fd37ee3517541fc579)
+took the treasury from 150 to 550 tADA. Then `npm run demo:over-cap --
+--evaluate-on-chain` built an over-cap spend that skips the app guard, and
+the period validator refused it on chain: `withdrawal: script evaluation
+failed: Reward[3] failed: Error evaluated`, script
+`d398e08f3915348dbed502fa25ad4abbd812855590cd3d337bfbaede`. It was evaluated,
+not submitted. So eight attacks are refused on chain: over the period cap,
+unlisted address, single signature, inflated fee, junk token deposit, replay
+in a past period, double spend in a period, and a period boundary cross. A
+ninth on-chain refusal is the pause-gate refusal of a payment while paused,
+recorded in the pause demo above. The four `other` rows are not refusals.
 
 Run on 10 Dec 2026 at about 22:00 WAT against the live preprod deployment
 (`npx tsx src/cli.ts attack <id>`). Each attack was evaluated, not submitted.
 
 | Attack | Outcome |
 | --- | --- |
-| Over the period cap | Refused by the app guard before a transaction was built: "Over the period cap: 500000001 lovelace would be spent and 500000000 lovelace remains." The on-chain check is the Aiken test `attack_over_cap`. |
+| Over the period cap | Refused on chain by the period validator `d398e08f3915348dbed502fa25ad4abbd812855590cd3d337bfbaede`: `withdrawal: script evaluation failed: Reward[3] failed: Error evaluated` (11 Dec 2026, treasury at 550 tADA, `--evaluate-on-chain`). The app guard also refuses it earlier: "Over the period cap: 500000001 lovelace would be spent and 500000000 lovelace remains." |
 | Unlisted address | Refused on chain: `withdrawal: script evaluation failed: Reward[1] failed: Error evaluated`, script `813f73040e6a447075650379a1600c02e72d642665993e48e351391c` (the `allow_list`). |
 | Single signature | Refused on chain: `spend: script evaluation failed: Spend[0] failed: Error evaluated`, script `7b95c2a1ddecbb758f0d68de6eae8047b2364093ef8b8f8cb60dbd4a` (the wallet validator). |
 
