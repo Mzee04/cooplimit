@@ -100,8 +100,10 @@ failed: Reward[3] failed: Error evaluated`, script
 not submitted. So eight attacks are refused on chain: over the period cap,
 unlisted address, single signature, inflated fee, junk token deposit, replay
 in a past period, double spend in a period, and a period boundary cross. A
-ninth on-chain refusal is the pause-gate refusal of a payment while paused,
-recorded in the pause demo above. The four `other` rows are not refusals.
+separate pause-gate refusal of a payment while paused is recorded in the
+pause demo above. The dashboard caption counts them apart: "8 attacks refused
+on chain · 1 pause-gate refusal · 1 application-guard refusal". The four
+`other` rows are not refusals.
 
 Run on 10 Dec 2026 at about 22:00 WAT against the live preprod deployment
 (`npx tsx src/cli.ts attack <id>`). Each attack was evaluated, not submitted.

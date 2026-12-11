@@ -593,11 +593,19 @@ function Defense({ evidence }: { evidence: EvidenceFile | null }) {
     }));
   const rows = [...(evidence?.attacks ?? []), ...stepRows];
   const validators = rows.filter((row) => row.label === "validator refusal").length;
+  const stepRefusals = stepRows.filter((row) => row.label === "validator refusal").length;
+  const attackRefusals = validators - stepRefusals;
   const guards = rows.filter((row) => row.label === "application guard").length;
+  const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+  const caption = [
+    plural(attackRefusals, "attack refused on chain", "attacks refused on chain"),
+    ...(stepRefusals > 0 ? [plural(stepRefusals, "pause-gate refusal", "pause-gate refusals")] : []),
+    plural(guards, "application-guard refusal", "application-guard refusals"),
+  ].join(" · ");
   return (
     <div>
       <h2>Treasury defense evidence</h2>
-      <p className="caption">{validators} validator refusals · {guards} application-guard refusals. Attacks are evaluated, not submitted.</p>
+      <p className="caption">{caption}. Attacks are evaluated, not submitted.</p>
       {rows.length > 0 && (
         <table className="recorded">
           <thead>
