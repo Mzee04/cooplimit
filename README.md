@@ -1,5 +1,11 @@
 # CoopLimit
 
+## Team
+
+- **Team:** CoopLimit
+- **Member:** Toyyib Muhammed (`@Mzee04`)
+- **Pitch deck:** [`CoopLimit-Pitch.pdf`](./CoopLimit-Pitch.pdf)
+
 A cooperative treasury on Cardano that prevents unauthorized and over-budget
 routine payouts. Dues sit in one wallet. A routine payout needs two of three
 current officers, a recipient on the supplier list, room under the period cap,
@@ -28,7 +34,8 @@ public Koios. Attacks in the table are evaluations: they are not submitted,
 so they have no transaction id.
 
 Hosted dashboard (public, no wallet, no API key):
-https://cooplimit-allahumuhyy767-3163s-projects.vercel.app . The host forwards
+https://cooplimit.vercel.app (project alias:
+https://cooplimit-allahumuhyy767-3163s-projects.vercel.app). The host forwards
 `/koios/*` to public preprod Koios, because Koios sends no CORS header on real
 responses and a browser cannot call it directly.
 
@@ -116,15 +123,14 @@ Run on 10 Dec 2026 at about 22:00 WAT against the live preprod deployment
 
 ## Two minutes, for a judge
 
-1. Open https://cooplimit-allahumuhyy767-3163s-projects.vercel.app. The page is preprod, public Koios, and the deployment
+1. Open https://cooplimit.vercel.app. The page is preprod, public Koios, and the deployment
    record bundled at build. No wallet and no API key.
 2. Read the ledger: balance, period cap used and left, 2-of-3 officers,
    suppliers, and whether payouts are paused.
 3. Use the address and transaction links for the wallet, the pointer, the
    settings and pause scripts, the ten deploy transactions, the 200 tADA
    deposit, and the 50 tADA payment.
-4. Open **Try to break it**. The three rows are recorded evaluations. They
-   were not submitted. Connecting a CIP-30 wallet is optional and is only
+4. Open **Defense Lab**. The recorded evaluations show 9 validator refusals (8 on-chain attack refusals plus 1 pause-gate refusal) and 1 application-guard refusal; none of those attack transactions were submitted. Connecting a CIP-30 wallet is optional and is only
    for an officer who wants to sign.
 
 ## Run
